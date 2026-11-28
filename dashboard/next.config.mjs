@@ -7,6 +7,14 @@ const nextConfig = {
         destination: '/index.html',
       },
       {
+        source: '/whatsapp',
+        destination: '/whatsapp.html',
+      },
+      {
+        source: '/telegram',
+        destination: '/telegram.html',
+      },
+      {
         source: '/connect',
         destination: '/connect.html',
       },

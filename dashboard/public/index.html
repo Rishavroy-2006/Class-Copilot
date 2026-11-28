@@ -1,1015 +1,953 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, shrink-to-fit=no" />
-  <meta name="theme-color" content="#050A0E" />
-  <title>Class Copilot — AI Agent for Your WhatsApp Study Group</title>
-  <meta name="description"
-    content="The first AI agent built for your entire class. Plug into any WhatsApp group in under 60 seconds. Notes, deadlines, and answers — all automated." />
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>ClassCopilot — Your Entire Class, One AI Brain</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet"/>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#020817;--navy:#040c1e;--card:#0d1b35;
+  --green:#00ff88;--green2:#25D366;--blue:#229ED9;
+  --cyan:#38bdf8;--purple:#a855f7;
+  --text:#e2e8f0;--muted:#64748b;
+  --glow-g:0 0 30px #00ff8866,0 0 60px #00ff8833;
+  --glow-b:0 0 30px #38bdf866,0 0 60px #38bdf833;
+}
+html{scroll-behavior:smooth}
+body{
+  font-family:'Inter',sans-serif;
+  background:var(--bg);color:var(--text);
+  overflow-x:hidden;min-height:100vh;
+  cursor:none;
+}
 
-  <!-- Open Graph / Social Sharing -->
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="Class Copilot — AI Agent for Your WhatsApp Study Group" />
-  <meta property="og:description"
-    content="The first AI agent built for your entire class. Drop it into any WhatsApp group — it captures notes, tracks deadlines, and answers questions from your actual class material." />
-  <meta property="og:image" content="og-image.png" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Class Copilot — AI for your study group" />
-  <meta name="twitter:description" content="Notes, deadlines, and AI Q&A — all inside WhatsApp. Zero new apps." />
-  <meta name="twitter:image" content="og-image.png" />
+/* ═══ CUSTOM CURSOR ═══ */
+#cursor{position:fixed;width:16px;height:16px;border-radius:50%;background:var(--green);pointer-events:none;z-index:9999;transform:translate(-50%,-50%);transition:width .15s,height .15s,background .15s;mix-blend-mode:screen;}
+#cursor-trail{position:fixed;width:36px;height:36px;border-radius:50%;border:1.5px solid #00ff8855;pointer-events:none;z-index:9998;transform:translate(-50%,-50%);transition:left .08s ease,top .08s ease;}
 
-  <!-- Favicon -->
-  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+/* ═══ CANVAS BG ═══ */
+#bg-canvas{position:fixed;inset:0;z-index:0;pointer-events:none;}
 
-  <!-- Google Fonts (used weights only) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap"
-    rel="stylesheet" />
+/* ═══ CURSOR SPOTLIGHT ═══ */
+#spotlight{
+  position:fixed;inset:0;z-index:1;pointer-events:none;
+  background:radial-gradient(600px circle at 50% 50%, #0a2240aa 0%, transparent 70%);
+  transition:background .05s;
+}
 
-  <!-- Three.js for 3D (deferred, integrity-pinned) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
-    integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu" crossorigin="anonymous"
-    defer></script>
+/* ═══ NAV ═══ */
+nav{
+  position:fixed;top:0;left:0;right:0;z-index:100;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 48px;height:68px;
+  background:rgba(2,8,23,.85);
+  backdrop-filter:blur(20px);
+  border-bottom:1px solid #ffffff0d;
+}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;}
+.logo-icon{
+  width:36px;height:36px;border-radius:10px;
+  background:linear-gradient(135deg,var(--green),var(--cyan));
+  display:flex;align-items:center;justify-content:center;font-size:18px;
+}
+.logo-text{font-size:1.2rem;font-weight:800;color:#fff;}
+.logo-text span{color:var(--cyan);}
+.nav-links{display:flex;gap:32px;}
+.nav-links a{color:var(--muted);text-decoration:none;font-size:.88rem;font-weight:500;transition:color .2s;}
+.nav-links a:hover{color:#fff;}
+.nav-cta{
+  padding:9px 20px;border-radius:10px;
+  background:linear-gradient(135deg,var(--cyan),var(--green));
+  color:#000;font-weight:700;font-size:.85rem;
+  text-decoration:none;transition:transform .2s,box-shadow .2s;
+  box-shadow:0 0 20px #38bdf844;
+}
+.nav-cta:hover{transform:translateY(-2px);box-shadow:0 0 32px #38bdf888;}
 
-  <link rel="stylesheet" href="style.css" />
+/* ═══ HERO WRAPPER ═══ */
+.hero{
+  position:relative;z-index:2;
+  min-height:100vh;display:flex;align-items:center;
+  padding:0 48px;padding-top:68px;overflow:hidden;
+}
+.hero-left{flex:0 0 auto;width:clamp(360px,42%,540px);position:relative;z-index:3;}
+.hero-right{flex:1;position:relative;min-height:580px;z-index:2;}
+
+/* ═══ LEFT CONTENT ═══ */
+.badge{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:7px 16px;border-radius:50px;
+  border:1px solid #00ff8833;background:#00ff8811;
+  font-size:.8rem;font-weight:600;color:var(--green);
+  margin-bottom:28px;animation:fadeSlideUp .6s ease both;
+}
+.badge-dot{width:7px;height:7px;border-radius:50%;background:var(--green);animation:pulse 2s infinite;}
+h1{
+  font-size:clamp(2.4rem,4.5vw,3.4rem);font-weight:900;line-height:1.1;
+  margin-bottom:20px;animation:fadeSlideUp .6s .1s ease both;
+}
+h1 .line2{
+  background:linear-gradient(90deg,var(--cyan),var(--green));
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+  background-clip:text;display:block;
+}
+.hero-desc{
+  font-size:.97rem;line-height:1.75;color:#94a3b8;
+  max-width:460px;margin-bottom:36px;
+  animation:fadeSlideUp .6s .2s ease both;
+}
+.hero-desc strong{color:#fff;}
+.cta-row{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:36px;animation:fadeSlideUp .6s .3s ease both;}
+.btn-wa{
+  display:flex;align-items:center;gap:9px;
+  padding:14px 26px;border-radius:14px;
+  background:linear-gradient(135deg,#25D366,#128C7E);
+  color:#fff;font-weight:700;font-size:.92rem;
+  text-decoration:none;border:none;cursor:pointer;
+  box-shadow:0 4px 24px #25D36644;
+  transition:transform .2s,box-shadow .2s;
+}
+.btn-wa:hover{transform:translateY(-3px);box-shadow:0 8px 36px #25D36666;}
+.btn-tg{
+  display:flex;align-items:center;gap:9px;
+  padding:14px 26px;border-radius:14px;
+  background:linear-gradient(135deg,#229ED9,#1a7bbf);
+  color:#fff;font-weight:700;font-size:.92rem;
+  text-decoration:none;border:none;cursor:pointer;
+  box-shadow:0 4px 24px #229ED944;
+  transition:transform .2s,box-shadow .2s;
+}
+.btn-tg:hover{transform:translateY(-3px);box-shadow:0 8px 36px #229ED966;}
+.pills{display:flex;gap:10px;flex-wrap:wrap;animation:fadeSlideUp .6s .4s ease both;}
+.pill{
+  display:flex;align-items:center;gap:7px;
+  padding:8px 15px;border-radius:50px;
+  background:#0d1b35;border:1px solid #1e3a5f;
+  font-size:.78rem;font-weight:600;color:#94a3b8;
+  transition:border-color .2s,color .2s;
+}
+.pill:hover{border-color:var(--cyan);color:#fff;}
+.pill-icon{font-size:1rem;}
+
+/* ═══ 3D SCENE ═══ */
+.scene{
+  position:absolute;inset:0;
+  display:flex;align-items:center;justify-content:center;
+}
+
+/* --- Platform --- */
+.platform{
+  position:absolute;bottom:60px;left:30%;transform:translateX(-50%);
+  width:280px;height:50px;
+  background:radial-gradient(ellipse at center,#00ff8844 0%,transparent 70%);
+  border-radius:50%;
+  box-shadow:0 0 60px #00ff8866,0 0 120px #00ff8833;
+  animation:platformPulse 3s ease-in-out infinite;
+}
+.platform::before{
+  content:'';position:absolute;inset:-8px;
+  border-radius:50%;
+  border:1px solid #00ff8833;
+  box-shadow:0 0 30px #00ff8822;
+}
+@keyframes platformPulse{0%,100%{opacity:.8;transform:translateX(-50%) scaleX(1);}50%{opacity:1;transform:translateX(-50%) scaleX(1.08);}}
+
+/* --- Robot Mascot --- */
+.robot-wrap{
+  position:absolute;bottom:90px;left:30%;transform:translateX(-50%);
+  width:160px;animation:robotBob 4s ease-in-out infinite;
+  filter:drop-shadow(0 0 20px #00ff8866);
+  z-index:5;cursor:default;
+}
+@keyframes robotBob{0%,100%{transform:translateX(-50%) translateY(0px);}50%{transform:translateX(-50%) translateY(-18px);}}
+
+/* --- Orbital rings --- */
+.orbit-ring{
+  position:absolute;bottom:100px;left:30%;
+  border-radius:50%;border:1.5px solid;
+  animation:orbitSpin linear infinite;
+  transform-style:preserve-3d;
+}
+.orbit-ring-1{
+  width:220px;height:70px;margin-left:-110px;margin-bottom:0;
+  border-color:#00ff8844;
+  box-shadow:0 0 10px #00ff8822;
+  animation-duration:6s;
+}
+.orbit-ring-2{
+  width:280px;height:90px;margin-left:-140px;margin-bottom:-10px;
+  border-color:#38bdf833;
+  box-shadow:0 0 10px #38bdf811;
+  animation-duration:9s;animation-direction:reverse;
+}
+.orbit-ring-3{
+  width:350px;height:110px;margin-left:-175px;margin-bottom:-20px;
+  border-color:#a855f722;
+  animation-duration:14s;
+}
+@keyframes orbitSpin{from{transform:rotateX(72deg) rotate(0deg);}to{transform:rotateX(72deg) rotate(360deg);}}
+
+/* --- Floating Icons --- */
+.float-icon{
+  position:absolute;
+  width:72px;height:72px;border-radius:22px;
+  display:flex;align-items:center;justify-content:center;
+  font-size:36px;
+  backdrop-filter:blur(10px);
+  border:1px solid rgba(255,255,255,.12);
+  box-shadow:0 8px 32px rgba(0,0,0,.4);
+  transition:transform .3s,box-shadow .3s;
+  cursor:pointer;z-index:4;
+  transform-style:preserve-3d;
+}
+.float-icon:hover{transform:scale(1.15) translateY(-8px) rotate(5deg)!important;}
+.fi-wa{
+  top:65px;left:20px;
+  background:linear-gradient(145deg,#34e878,#128C7E);
+  border-color:#4ade8088;
+  box-shadow:0 12px 36px #25D36655,0 0 24px #25D36644;
+  animation:floatA 7s ease-in-out infinite;
+}
+.fi-tg{
+  top:0px;right:240px;
+  background:linear-gradient(145deg,#38bdf8,#1a7bbf);
+  border-color:#7dd3fc88;
+  box-shadow:0 12px 36px #229ED955,0 0 24px #229ED944;
+  animation:floatB 8s ease-in-out infinite;
+}
+.fi-book{
+  top:10px;left:28%;margin-left:-36px;
+  background:linear-gradient(145deg,#38bdf822,#0ea5e944);
+  border-color:#38bdf844;
+  box-shadow:0 8px 32px #38bdf833;
+  animation:floatC 6s ease-in-out infinite;
+}
+.fi-grad{
+  top:0px;right:16px;z-index:7;
+  background:linear-gradient(145deg,#a855f733,#7c3aed55);
+  border-color:#a855f766;
+  box-shadow:0 8px 32px #a855f744;
+  animation:floatD 9s ease-in-out infinite;
+}
+.fi-star1{
+  width:44px;height:44px;border-radius:14px;font-size:22px;
+  top:95px;left:46%;
+  background:#fbbf2411;border-color:#fbbf2433;
+  animation:floatE 5s ease-in-out infinite;
+}
+.fi-star2{
+  width:40px;height:40px;border-radius:12px;font-size:20px;
+  top:195px;left:14px;
+  background:#fbbf2411;border-color:#fbbf2422;
+  animation:floatF 6.5s ease-in-out infinite;
+}
+.fi-star3{
+  width:36px;height:36px;border-radius:10px;font-size:18px;
+  bottom:130px;left:28px;
+  background:#fbbf2411;border-color:#fbbf2422;
+  animation:floatA 7.5s ease-in-out infinite;
+}
+@keyframes floatA{0%,100%{transform:translateY(0px) rotate(0deg);}33%{transform:translateY(-16px) rotate(3deg);}66%{transform:translateY(-8px) rotate(-2deg);}}
+@keyframes floatB{0%,100%{transform:translateY(0px) rotate(0deg);}40%{transform:translateY(-20px) rotate(-4deg);}70%{transform:translateY(-10px) rotate(2deg);}}
+@keyframes floatC{0%,100%{transform:translateY(0px) rotate(0deg);}50%{transform:translateY(-24px) rotate(6deg);}}
+@keyframes floatD{0%,100%{transform:translateY(0px) rotate(0deg);}35%{transform:translateY(-18px) rotate(-3deg);}75%{transform:translateY(-6px) rotate(4deg);}}
+@keyframes floatE{0%,100%{transform:translateY(0px) rotate(0deg);}45%{transform:translateY(-12px) rotate(8deg);}}
+@keyframes floatF{0%,100%{transform:translateY(0px);}55%{transform:translateY(-14px);}}
+
+/* --- Chat Window --- */
+.chat-win{
+  position:absolute;top:40px;right:0;
+  width:320px;
+  background:rgba(13,27,53,.92);
+  border:1px solid #1e3a6066;
+  border-radius:20px;
+  overflow:hidden;
+  backdrop-filter:blur(20px);
+  box-shadow:0 20px 60px rgba(0,0,0,.5),0 0 0 1px #38bdf811;
+  z-index:6;animation:fadeSlideUp .8s .5s ease both;
+}
+.chat-header{
+  display:flex;align-items:center;gap:10px;
+  padding:14px 16px;
+  background:rgba(255,255,255,.04);
+  border-bottom:1px solid #1e3a6044;
+}
+.chat-avatar{
+  width:38px;height:38px;border-radius:50%;
+  background:linear-gradient(135deg,var(--cyan),var(--green));
+  display:flex;align-items:center;justify-content:center;
+  font-size:18px;flex-shrink:0;
+  box-shadow:0 0 12px #38bdf844;
+}
+.chat-info{flex:1;}
+.chat-name{font-size:.85rem;font-weight:700;color:#fff;}
+.chat-status{font-size:.72rem;color:var(--green);display:flex;align-items:center;gap:4px;}
+.chat-status::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--green);}
+.chat-dots{display:flex;gap:5px;margin-left:auto;}
+.chat-dot{width:10px;height:10px;border-radius:50%;}
+.chat-dot-r{background:#ff5f57;}
+.chat-dot-y{background:#febc2e;}
+.chat-dot-g{background:#28c840;}
+.chat-body{padding:14px;min-height:260px;display:flex;flex-direction:column;gap:10px;overflow:hidden;}
+.chat-msg{
+  display:flex;gap:8px;align-items:flex-start;
+  opacity:0;transform:translateY(10px);
+  transition:opacity .4s,transform .4s;
+}
+.chat-msg.show{opacity:1;transform:translateY(0);}
+.msg-avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,var(--cyan),var(--green));display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;}
+.msg-bubble{
+  background:rgba(255,255,255,.07);border:1px solid #1e3a6044;
+  border-radius:4px 14px 14px 14px;
+  padding:9px 12px;font-size:.77rem;line-height:1.5;color:#cbd5e1;max-width:230px;
+}
+.msg-bubble.user{background:#229ED922;border-color:#229ED944;border-radius:14px 14px 4px 14px;margin-left:auto;color:#e2e8f0;}
+.msg-bubble strong{color:var(--green);}
+.msg-time{font-size:.65rem;color:var(--muted);margin-top:4px;text-align:right;}
+.typing-wrap{display:flex;gap:8px;align-items:flex-start;opacity:0;transition:opacity .3s;}
+.typing-wrap.show{opacity:1;}
+.typing-bubble{background:rgba(255,255,255,.07);border:1px solid #1e3a6044;border-radius:4px 14px 14px 14px;padding:10px 14px;display:flex;gap:4px;align-items:center;}
+.typing-dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);animation:typingBounce 1.2s infinite;}
+.typing-dot:nth-child(2){animation-delay:.2s;}
+.typing-dot:nth-child(3){animation-delay:.4s;}
+@keyframes typingBounce{0%,80%,100%{transform:translateY(0);}40%{transform:translateY(-6px);}}
+.chat-footer{
+  padding:10px 14px;border-top:1px solid #1e3a6044;
+  display:flex;align-items:center;gap:8px;
+  background:rgba(255,255,255,.02);
+}
+.chat-input{flex:1;background:#ffffff0a;border:1px solid #1e3a6033;border-radius:50px;padding:7px 14px;font-size:.77rem;color:var(--muted);}
+.chat-send{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,var(--cyan),var(--blue));display:flex;align-items:center;justify-content:center;cursor:pointer;border:none;font-size:14px;}
+
+/* ═══ CLICK PARTICLES ═══ */
+.particle{
+  position:fixed;border-radius:50%;pointer-events:none;
+  z-index:9997;animation:particleFly .8s ease-out forwards;
+}
+@keyframes particleFly{from{opacity:1;transform:translate(0,0) scale(1);}to{opacity:0;transform:translate(var(--tx),var(--ty)) scale(0);}}
+.ripple{
+  position:fixed;border-radius:50%;pointer-events:none;z-index:9996;
+  border:2px solid var(--green);
+  animation:rippleExp .6s ease-out forwards;
+}
+@keyframes rippleExp{from{width:0;height:0;opacity:1;margin:0;}to{width:120px;height:120px;margin:-60px;opacity:0;}}
+
+/* ═══ SCROLL SECTIONS ═══ */
+.section{position:relative;z-index:2;padding:100px 48px;}
+.section-title{text-align:center;margin-bottom:60px;}
+.section-title h2{font-size:2.4rem;font-weight:800;margin-bottom:12px;}
+.section-title p{color:var(--muted);max-width:520px;margin:0 auto;line-height:1.7;}
+.grad-text{background:linear-gradient(90deg,var(--cyan),var(--green));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+
+/* --- Feature Cards --- */
+.feat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px;max-width:1100px;margin:0 auto;}
+.feat-card{
+  background:var(--card);border:1px solid #1e3a5f44;border-radius:20px;
+  padding:28px 24px;transition:transform .3s,border-color .3s,box-shadow .3s;
+  position:relative;overflow:hidden;
+}
+.feat-card::before{
+  content:'';position:absolute;inset:0;
+  background:linear-gradient(135deg,transparent,rgba(56,189,248,.03));
+  opacity:0;transition:opacity .3s;
+}
+.feat-card:hover{transform:translateY(-6px);border-color:var(--cyan);box-shadow:0 16px 48px #38bdf811;}
+.feat-card:hover::before{opacity:1;}
+.feat-icon{font-size:2rem;margin-bottom:16px;}
+.feat-card h3{font-size:1.05rem;font-weight:700;margin-bottom:8px;}
+.feat-card p{font-size:.85rem;color:var(--muted);line-height:1.6;}
+
+/* --- Platform Cards --- */
+.platform-row{display:grid;grid-template-columns:1fr 1fr;gap:24px;max-width:900px;margin:0 auto;}
+.plat-card{
+  border-radius:24px;padding:40px;
+  display:flex;flex-direction:column;align-items:center;text-align:center;gap:16px;
+  transition:transform .3s,box-shadow .3s;cursor:pointer;
+  text-decoration:none;color:inherit;
+}
+.plat-card:hover{transform:translateY(-8px);}
+.plat-card-wa{background:linear-gradient(145deg,#1a2e1f,#0d2318);border:1px solid #25D36633;}
+.plat-card-wa:hover{box-shadow:0 20px 60px #25D36622;}
+.plat-card-tg{background:linear-gradient(145deg,#1a2435,#0d1b2e);border:1px solid #229ED933;}
+.plat-card-tg:hover{box-shadow:0 20px 60px #229ED922;}
+.plat-logo{font-size:3.5rem;margin-bottom:4px;}
+.plat-name{font-size:1.3rem;font-weight:800;}
+.plat-desc{font-size:.88rem;color:var(--muted);line-height:1.6;}
+.plat-cta{
+  margin-top:8px;padding:11px 24px;border-radius:50px;
+  font-size:.85rem;font-weight:700;border:none;cursor:pointer;
+  display:inline-flex;align-items:center;gap:8px;
+}
+.plat-cta-wa{background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;}
+.plat-cta-tg{background:linear-gradient(135deg,#229ED9,#1a7bbf);color:#fff;}
+
+/* --- Stats --- */
+.stats-row{display:flex;justify-content:center;gap:60px;flex-wrap:wrap;padding:60px 0;border-top:1px solid #1e3a5f33;border-bottom:1px solid #1e3a5f33;}
+.stat{text-align:center;}
+.stat-num{font-size:2.4rem;font-weight:900;line-height:1;}
+.stat-label{font-size:.82rem;color:var(--muted);margin-top:4px;}
+
+/* --- Footer --- */
+footer{
+  position:relative;z-index:2;
+  padding:40px 48px;border-top:1px solid #1e3a5f22;
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;
+}
+footer p{font-size:.82rem;color:var(--muted);}
+
+/* ═══ UTILS ═══ */
+@keyframes fadeSlideUp{from{opacity:0;transform:translateY(24px);}to{opacity:1;transform:translateY(0);}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1);}50%{opacity:.5;transform:scale(.8);}}
+@keyframes spinSlow{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
+
+/* ═══ SCROLL REVEAL ═══ */
+.reveal{opacity:0;transform:translateY(32px);transition:opacity .6s,transform .6s;}
+.reveal.vis{opacity:1;transform:translateY(0);}
+
+/* ═══ GRID BACKGROUND ═══ */
+.grid-bg{
+  position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:
+    linear-gradient(rgba(56,189,248,.03) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(56,189,248,.03) 1px,transparent 1px);
+  background-size:60px 60px;
+}
+</style>
 </head>
-
 <body>
-  <!-- 3D Canvas Background -->
-  <canvas id="bg-canvas"></canvas>
 
-  <!-- Floating WhatsApp Bubbles (decorative) -->
-  <div class="floating-bubbles" aria-hidden="true">
-    <div class="bubble bubble-1">📚</div>
-    <div class="bubble bubble-2">🤖</div>
-    <div class="bubble bubble-3">⏰</div>
-    <div class="bubble bubble-4">💡</div>
-    <div class="bubble bubble-5">📝</div>
-    <div class="bubble bubble-6">🎓</div>
+<!-- Cursor -->
+<div id="cursor"></div>
+<div id="cursor-trail"></div>
+
+<!-- Backgrounds -->
+<canvas id="bg-canvas"></canvas>
+<div class="grid-bg"></div>
+<div id="spotlight"></div>
+
+<!-- NAV -->
+<nav>
+  <a class="logo" href="/">
+    <div class="logo-icon">🤖</div>
+    <div class="logo-text">Class<span>Copilot</span></div>
+  </a>
+  <div class="nav-links">
+    <a href="#features">Features</a>
+    <a href="#platforms">Platforms</a>
+    <a href="#stats">Stats</a>
+    <a href="/dashboard">Dashboard</a>
+  </div>
+  <a class="nav-cta" href="#platforms">Connect Your App →</a>
+</nav>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-left">
+    <div class="badge"><span class="badge-dot"></span>Built for Students, Powered by AI</div>
+    <h1>Your Entire Class,<span class="line2">One AI Brain.</span></h1>
+    <p class="hero-desc">
+      The first AI agent that lives inside your <strong>WhatsApp</strong> &amp; <strong>Telegram</strong> group —
+      capturing notes, tracking deadlines, and answering questions from your class material.
+      Zero new apps. Zero friction. Just plug in and study smarter.
+    </p>
+    <div class="cta-row">
+      <a class="btn-wa" href="/whatsapp">
+        <span style="font-size:1.2rem">📱</span> Add to WhatsApp →
+      </a>
+      <a class="btn-tg" href="/telegram">
+        <span style="font-size:1.2rem">✈️</span> Add to Telegram →
+      </a>
+    </div>
+    <div class="pills">
+      <div class="pill"><span class="pill-icon">⚡</span>Instant Answers</div>
+      <div class="pill"><span class="pill-icon">📅</span>Track Deadlines</div>
+      <div class="pill"><span class="pill-icon">👥</span>Study Together</div>
+      <div class="pill"><span class="pill-icon">✨</span>Powered by AI</div>
+    </div>
   </div>
 
-  <!-- ============ NAVBAR ============ -->
-  <nav class="navbar" id="navbar">
-    <div class="nav-container">
-      <a href="#hero" class="nav-logo" aria-label="Class Copilot - Go to home">
-        <div class="logo-icon">
-          <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-            <rect width="32" height="32" rx="8" fill="url(#logoGrad)" />
-            <path
-              d="M16 6C10.48 6 6 10.18 6 15.31C6 17.97 7.23 20.37 9.21 22.03L8.1 25.5L11.82 24.3C13.11 24.87 14.52 25.18 16 25.18C21.52 25.18 26 21 26 15.87C26 10.74 21.52 6 16 6Z"
-              fill="white" opacity="0.9" />
-            <circle cx="12" cy="15" r="1.5" fill="url(#logoGrad)" />
-            <circle cx="16" cy="15" r="1.5" fill="url(#logoGrad)" />
-            <circle cx="20" cy="15" r="1.5" fill="url(#logoGrad)" />
-            <defs>
-              <linearGradient id="logoGrad" x1="0" y1="0" x2="32" y2="32">
-                <stop stop-color="#25D366" />
-                <stop offset="1" stop-color="#128C7E" />
-              </linearGradient>
-            </defs>
-          </svg>
-        </div>
-        <span class="logo-text">Class<span class="logo-accent">Copilot</span></span>
-      </a>
-      <div class="nav-links" id="nav-links" role="navigation">
-        <a href="#features" class="nav-link">Features</a>
-        <a href="#how-it-works" class="nav-link">How It Works</a>
-        <a href="#architecture" class="nav-link">Architecture</a>
-        <a href="#compare" class="nav-link">Compare</a>
-        <a href="#roadmap" class="nav-link">Roadmap</a>
-        <!-- Mobile-only CTA inside the drawer -->
-        <a href="connect.html" class="nav-cta nav-cta-drawer">
-          <span>Connect WhatsApp</span>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-              stroke-linejoin="round" />
-          </svg>
-        </a>
-      </div>
-      <a href="connect.html" class="nav-cta">
-        <span>Connect WhatsApp</span>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-            stroke-linejoin="round" />
+  <div class="hero-right">
+    <div class="scene">
+      <!-- Platform glow -->
+      <div class="platform"></div>
+
+      <!-- Orbital rings -->
+      <div class="orbit-ring orbit-ring-1"></div>
+      <div class="orbit-ring orbit-ring-2"></div>
+      <div class="orbit-ring orbit-ring-3"></div>
+
+      <!-- Robot SVG -->
+      <div class="robot-wrap" id="robot">
+        <svg viewBox="0 0 160 200" xmlns="http://www.w3.org/2000/svg" width="160">
+          <defs>
+            <radialGradient id="bodyGrad" cx="40%" cy="30%">
+              <stop offset="0%" stop-color="#e8f4ff"/>
+              <stop offset="100%" stop-color="#b8d4f0"/>
+            </radialGradient>
+            <radialGradient id="headGrad" cx="40%" cy="30%">
+              <stop offset="0%" stop-color="#f0f8ff"/>
+              <stop offset="100%" stop-color="#c8dff5"/>
+            </radialGradient>
+            <filter id="glow">
+              <feGaussianBlur stdDeviation="3" result="blur"/>
+              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <!-- Antenna -->
+          <line x1="80" y1="12" x2="80" y2="32" stroke="#00ff88" stroke-width="2.5" stroke-linecap="round"/>
+          <circle cx="80" cy="10" r="5" fill="#00ff88" filter="url(#glow)"/>
+          <circle cx="80" cy="10" r="8" fill="#00ff8833"/>
+          <!-- Head -->
+          <rect x="38" y="30" width="84" height="68" rx="22" fill="url(#headGrad)"/>
+          <rect x="38" y="30" width="84" height="68" rx="22" fill="none" stroke="#00ff8866" stroke-width="1.5"/>
+          <!-- Eyes -->
+          <ellipse cx="62" cy="62" rx="13" ry="13" fill="#0a1a2e"/>
+          <ellipse cx="98" cy="62" rx="13" ry="13" fill="#0a1a2e"/>
+          <ellipse cx="62" cy="62" rx="10" ry="10" fill="#00ff88"/>
+          <ellipse cx="98" cy="62" rx="10" ry="10" fill="#00ff88"/>
+          <ellipse cx="62" cy="62" rx="6" ry="6" fill="#fff"/>
+          <ellipse cx="98" cy="62" rx="6" ry="6" fill="#fff"/>
+          <ellipse cx="64" cy="60" rx="2" ry="2" fill="#0a1a2e"/>
+          <ellipse cx="100" cy="60" rx="2" ry="2" fill="#0a1a2e"/>
+          <!-- Smile -->
+          <path d="M 64 78 Q 80 90 96 78" stroke="#229ED9" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <!-- Cheek blush -->
+          <ellipse cx="48" cy="75" rx="8" ry="5" fill="#ff99aa44"/>
+          <ellipse cx="112" cy="75" rx="8" ry="5" fill="#ff99aa44"/>
+          <!-- Ear nubs -->
+          <rect x="28" y="52" width="12" height="20" rx="6" fill="#c8dff5"/>
+          <rect x="120" y="52" width="12" height="20" rx="6" fill="#c8dff5"/>
+          <!-- Headset ring -->
+          <path d="M 32 55 Q 80 20 128 55" stroke="#229ED9" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <!-- Body -->
+          <rect x="32" y="102" width="96" height="72" rx="20" fill="url(#bodyGrad)"/>
+          <rect x="32" y="102" width="96" height="72" rx="20" fill="none" stroke="#38bdf844" stroke-width="1.5"/>
+          <!-- Chest panel -->
+          <rect x="52" y="116" width="56" height="36" rx="10" fill="#0d1b35cc"/>
+          <rect x="52" y="116" width="56" height="36" rx="10" fill="none" stroke="#00ff8833" stroke-width="1"/>
+          <!-- Chest logo -->
+          <text x="80" y="140" text-anchor="middle" fill="#00ff88" font-size="18" font-weight="bold" font-family="Arial">🤖</text>
+          <!-- Arms -->
+          <rect x="8" y="108" width="26" height="48" rx="13" fill="url(#bodyGrad)"/>
+          <rect x="126" y="108" width="26" height="48" rx="13" fill="url(#bodyGrad)"/>
+          <!-- Hands -->
+          <circle cx="21" cy="162" r="11" fill="#c8dff5"/>
+          <circle cx="139" cy="162" r="11" fill="#c8dff5"/>
+          <!-- Pointing finger on right hand -->
+          <ellipse cx="148" cy="155" rx="4" ry="9" fill="#b8d4f0" transform="rotate(-30,148,155)"/>
+          <!-- Legs -->
+          <rect x="50" y="176" width="26" height="20" rx="10" fill="#b8d4f0"/>
+          <rect x="84" y="176" width="26" height="20" rx="10" fill="#b8d4f0"/>
+          <!-- Feet -->
+          <ellipse cx="63" cy="196" rx="16" ry="7" fill="#a0bcd8"/>
+          <ellipse cx="97" cy="196" rx="16" ry="7" fill="#a0bcd8"/>
         </svg>
-      </a>
-      <button class="nav-toggle" id="nav-toggle" aria-label="Toggle navigation" aria-expanded="false"
-        aria-controls="nav-links">
-        <span></span><span></span><span></span>
-      </button>
-    </div>
-  </nav>
+      </div>
 
-  <!-- ============ HERO ============ -->
-  <section class="hero" id="hero">
-    <div class="hero-content">
-      <div class="hero-badge animate-on-scroll">
-        <div class="badge-dot"></div>
-        <span>Built for Students, Powered by AI</span>
+      <!-- Floating icons -->
+      <div class="float-icon fi-wa" data-depth="0.3" title="WhatsApp Copilot">
+        <svg viewBox="0 0 48 48" width="40" height="40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M24 6C14.06 6 6 13.73 6 23.25c0 3.38 1.02 6.54 2.78 9.21L6.5 41.5l9.34-2.42A18.3 18.3 0 0 0 24 40.5c9.94 0 18-7.73 18-17.25S33.94 6 24 6Z" fill="#fff"/>
+          <path d="M33.2 28.4c-.45 1.26-2.25 2.3-3.65 2.6-.96.2-2.22.36-6.45-1.38-5.41-2.23-8.9-7.7-9.17-8.05-.26-.35-2.19-2.9-2.19-5.54 0-2.63 1.38-3.93 1.87-4.46.49-.53 1.07-.67 1.43-.67.35 0 .71.01 1.02.02.33.02.77-.12 1.2.91.45 1.08 1.52 3.7 1.65 3.97.14.27.22.58.04.93-.17.35-.26.58-.53.89-.26.31-.56.69-.8.93-.26.26-.54.55-.23 1.08.31.53 1.37 2.25 2.94 3.65 2.02 1.8 3.73 2.36 4.26 2.62.53.27.84.22 1.15-.13.31-.36 1.33-1.55 1.69-2.08.35-.53.71-.44 1.2-.27.49.18 3.11 1.46 3.64 1.73.54.27.89.4 1.02.62.14.23.14 1.29-.31 2.55Z" fill="#25D366"/>
+        </svg>
       </div>
-      <h1 class="hero-title animate-on-scroll">
-        Your Entire Class,<br />
-        <span class="gradient-text">One AI Brain.</span>
-      </h1>
-      <p class="hero-subtitle animate-on-scroll">
-        The first AI agent that lives inside your WhatsApp group — capturing notes,
-        tracking deadlines, and answering questions from your class material.
-        Zero new apps. Zero friction. Just plug in and study smarter.
-      </p>
-      <div class="hero-cta-group animate-on-scroll">
-        <a href="connect.html" class="btn btn-primary">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-            <path
-              d="M10 2C5.58 2 2 5.36 2 9.5C2 11.57 3 13.43 4.6 14.68L3.75 17.5L6.73 16.5C7.72 16.93 8.83 17.18 10 17.18C14.42 17.18 18 13.82 18 9.68C18 5.54 14.42 2 10 2Z"
-              fill="#25D366" />
-            <circle cx="7.5" cy="9.5" r="1" fill="white" />
-            <circle cx="10" cy="9.5" r="1" fill="white" />
-            <circle cx="12.5" cy="9.5" r="1" fill="white" />
-          </svg>
-          <span>Connect WhatsApp</span>
-        </a>
-        <a href="dashboard.html" class="btn btn-ghost">
-          <span>See Demo</span>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <polygon points="5,3 13,8 5,13" fill="currentColor" />
-          </svg>
-        </a>
+      <div class="float-icon fi-tg" data-depth="0.5" title="Telegram Copilot">
+        <svg viewBox="0 0 48 48" width="40" height="40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M39.6 10.4 8.9 22.3c-2.1.84-2.08 2.01-.38 2.54l7.88 2.46 18.23-11.5c.86-.53 1.65-.24.99.34L20.85 29.47l-.55 8.18c.8 0 1.15-.37 1.6-.8l3.84-3.73 7.99 5.9c1.47.81 2.53.39 2.9-1.36L41.88 13c.53-2.13-.81-3.1-2.28-2.6Z" fill="#fff"/>
+        </svg>
       </div>
-      <div class="hero-stats animate-on-scroll">
-        <div class="stat">
-          <span class="stat-number" data-target="60">0</span><span class="stat-unit">sec</span>
-          <span class="stat-label">Setup Time</span>
+      <div class="float-icon fi-book" data-depth="0.2" title="Study Notes">
+        <svg viewBox="0 0 48 48" width="38" height="38" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M24 13c-4.5-3.2-10.5-4-16-2.5v24c5.5-1.5 11.5-.7 16 2.5 4.5-3.2 10.5-4 16-2.5v-24c-5.5-1.5-11.5-.7-16 2.5Z" fill="#38bdf8" fill-opacity=".28" stroke="#bae6fd" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M24 13v24" stroke="#e0f2fe" stroke-width="2.2"/>
+          <path d="M12 18h7M12 24h7M29 18h7M29 24h7" stroke="#e0f2fe" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="float-icon fi-grad" data-depth="0.4" title="Academic AI">
+        <svg viewBox="0 0 48 48" width="40" height="40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M24 10 4 19l20 9 20-9-20-9Z" fill="#c084fc" fill-opacity=".45" stroke="#f3e8ff" stroke-width="2.2" stroke-linejoin="round"/>
+          <path d="M12 22.8V32c0 3.3 5.4 6 12 6s12-2.7 12-6v-9.2" stroke="#e9d5ff" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M40 21v11" stroke="#fbbf24" stroke-width="2.4" stroke-linecap="round"/>
+          <circle cx="40" cy="34" r="2.2" fill="#fbbf24"/>
+        </svg>
+      </div>
+      <div class="float-icon fi-star1" data-depth="0.6">⭐</div>
+      <div class="float-icon fi-star2" data-depth="0.3">✨</div>
+      <div class="float-icon fi-star3" data-depth="0.5">💫</div>
+
+      <!-- Chat window -->
+      <div class="chat-win">
+        <div class="chat-header">
+          <div class="chat-dots">
+            <div class="chat-dot chat-dot-r"></div>
+            <div class="chat-dot chat-dot-y"></div>
+            <div class="chat-dot chat-dot-g"></div>
+          </div>
+          <div class="chat-avatar" style="margin-left:8px">🤖</div>
+          <div class="chat-info">
+            <div class="chat-name">ClassCopilot</div>
+            <div class="chat-status">online</div>
+          </div>
+          <span style="color:#64748b;font-size:1rem">⋮</span>
         </div>
-        <div class="stat-divider"></div>
-        <div class="stat">
-          <span class="stat-number" data-target="2">0</span><span class="stat-unit">×</span>
-          <span class="stat-label">LLM Redundancy</span>
+        <div class="chat-body" id="chatBody">
+          <!-- Messages injected by JS -->
         </div>
-        <div class="stat-divider"></div>
-        <div class="stat">
-          <span class="stat-number stat-free">Free</span>
-          <span class="stat-label">Cost</span>
+        <div class="chat-footer">
+          <div class="chat-input">Ask anything...</div>
+          <button class="chat-send">➤</button>
         </div>
       </div>
     </div>
+  </div>
+</section>
 
-    <!-- Animated WhatsApp Phone Mockup -->
-    <div class="hero-visual animate-on-scroll" aria-hidden="true">
-      <div class="phone-mockup">
-        <div class="phone-notch"></div>
-        <div class="phone-screen">
-          <div class="wa-header">
-            <div class="wa-header-left">
-              <div class="wa-avatar">CC</div>
-              <div>
-                <div class="wa-group-name">CS101 Study Group</div>
-                <div class="wa-status">Class Copilot is typing...</div>
-              </div>
-            </div>
-          </div>
-          <div class="wa-chat" id="wa-chat">
-            <div class="wa-msg wa-msg-other wa-msg-anim" style="--delay: 0.5s">
-              <div class="wa-msg-name">Riya</div>
-              <div class="wa-msg-text">Does anyone have notes on Binary Search Trees? 😫</div>
-              <div class="wa-msg-time">9:41 PM</div>
-            </div>
-            <div class="wa-msg wa-msg-bot wa-msg-anim" style="--delay: 1.8s">
-              <div class="wa-msg-name">🤖 Class Copilot</div>
-              <div class="wa-msg-text">Found 3 relevant notes on BST! Here's a summary:<br /><br />📌 <strong>BST
-                  Properties:</strong> Left child
-                < parent < right child<br />📌 <strong>Time Complexity:</strong> O(log n) avg, O(n) worst<br />📌
-                <strong>Key Operations:</strong> Insert, Delete, Search<br /><br /><em>Source: Lecture 7 Notes (uploaded
-                  by Arjun)</em>
-              </div>
-              <div class="wa-msg-time">9:41 PM ✓✓</div>
-            </div>
-            <div class="wa-msg wa-msg-other wa-msg-anim" style="--delay: 3.2s">
-              <div class="wa-msg-name">Arjun</div>
-              <div class="wa-msg-text">📄 DSA_Week7_Notes.pdf</div>
-              <div class="wa-msg-time">9:42 PM</div>
-            </div>
-            <div class="wa-msg wa-msg-bot wa-msg-anim" style="--delay: 4.2s">
-              <div class="wa-msg-name">🤖 Class Copilot</div>
-              <div class="wa-msg-text">✅ Note captured! 14 pages indexed and ready for search.</div>
-              <div class="wa-msg-time">9:42 PM ✓✓</div>
-            </div>
-            <div class="wa-msg wa-msg-other wa-msg-anim" style="--delay: 5.5s">
-              <div class="wa-msg-name">Sneha</div>
-              <div class="wa-msg-text">Reminder: DSA assignment due this Friday!</div>
-              <div class="wa-msg-time">9:43 PM</div>
-            </div>
-            <div class="wa-msg wa-msg-bot wa-msg-anim" style="--delay: 6.5s">
-              <div class="wa-msg-name">🤖 Class Copilot</div>
-              <div class="wa-msg-text">⏰ Deadline set! I'll remind everyone on Thursday at 6 PM.</div>
-              <div class="wa-msg-time">9:43 PM ✓✓</div>
-            </div>
-          </div>
-          <div class="wa-input-bar">
-            <div class="wa-input-placeholder">Type a message</div>
-            <div class="wa-send-btn">
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                <path d="M2 10L18 2L14 10L18 18L2 10Z" fill="#25D366" />
-              </svg>
-            </div>
-          </div>
-        </div>
-      </div>
-      <!-- Glow rings around phone -->
-      <div class="phone-glow phone-glow-1"></div>
-      <div class="phone-glow phone-glow-2"></div>
-      <div class="phone-glow phone-glow-3"></div>
+<!-- STATS -->
+<div class="stats-row" id="stats">
+  <div class="stat reveal">
+    <div class="stat-num grad-text" data-target="10000">0</div>
+    <div class="stat-label">Students Helped</div>
+  </div>
+  <div class="stat reveal">
+    <div class="stat-num grad-text" data-target="250000">0</div>
+    <div class="stat-label">Questions Answered</div>
+  </div>
+  <div class="stat reveal">
+    <div class="stat-num grad-text" data-target="99">0</div>
+    <div class="stat-label">% Accuracy</div>
+  </div>
+  <div class="stat reveal">
+    <div class="stat-num grad-text" data-target="2">0</div>
+    <div class="stat-label">Platforms Supported</div>
+  </div>
+</div>
+
+<!-- FEATURES -->
+<section class="section" id="features">
+  <div class="section-title reveal">
+    <h2>Everything You Need, <span class="grad-text">Built In</span></h2>
+    <p>ClassCopilot works silently in your group chat — no switching apps, no sign-ups, no friction.</p>
+  </div>
+  <div class="feat-grid">
+    <div class="feat-card reveal">
+      <div class="feat-icon">⚡</div>
+      <h3>Instant AI Answers</h3>
+      <p>Ask anything from your syllabus and get cited, accurate answers in seconds — directly in your group chat.</p>
     </div>
-  </section>
-
-  <!-- ============ TRUSTED BY / TECH LOGOS ============ -->
-  <section class="tech-strip">
-    <div class="container">
-      <p class="tech-strip-label">Powered By</p>
-      <div class="tech-logos">
-        <div class="tech-logo">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="#25D366">
-            <path
-              d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 1.802 6.307L0 24l5.885-1.748A11.91 11.91 0 0 0 11.944 24c6.627 0 12-5.373 12-12s-5.373-12-12-12zm.057 20.301c-1.804 0-3.568-.484-5.112-1.401l-.367-.217-3.799 1.127 1.139-3.708-.238-.378a9.839 9.839 0 0 1-1.503-5.321c0-5.433 4.42-9.852 9.854-9.852 2.632 0 5.105 1.026 6.966 2.888 1.861 1.861 2.887 4.334 2.887 6.965 0 5.433-4.421 9.852-9.854 9.852zm5.421-7.404c-.297-.149-1.758-.868-2.03-.967-.272-.1-.471-.149-.668.149-.198.297-.768.967-.942 1.164-.173.198-.347.223-.644.074a8.1 8.1 0 0 1-2.42-1.493 8.941 8.941 0 0 1-1.676-2.083c-.173-.298-.018-.458.13-.606.134-.133.297-.347.446-.52.148-.174.198-.298.297-.496.1-.198.05-.371-.025-.52-.074-.148-.668-1.611-.916-2.206-.241-.579-.485-.5-.668-.51h-.57c-.198 0-.52.074-.792.372-.272.297-1.04 1.015-1.04 2.476s1.064 2.873 1.213 3.072c.148.198 2.096 3.2 5.078 4.487.71.306 1.264.489 1.694.626.713.227 1.362.195 1.875.118.577-.087 1.758-.718 2.006-1.411.248-.694.248-1.288.173-1.411-.074-.124-.272-.198-.57-.347z" />
-          </svg>
-          <span>WhatsApp</span>
-        </div>
-        <div class="tech-logo">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <circle cx="12" cy="12" r="12" fill="#F97316" /><text x="12" y="17" font-size="14" font-weight="900"
-              fill="white" text-anchor="middle" font-family="Arial, sans-serif">G</text>
-          </svg>
-          <span>Groq</span>
-        </div>
-        <div class="tech-logo">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="#4285F4">
-            <path d="M22.5 12c-4.48 0-8-3.52-8-8 0 4.48-3.52 8-8 8 4.48 0 8 3.52 8 8 0-4.48 3.52-8 8-8z" />
-            <path d="M9 5c-1.68 0-3-1.32-3-3 0 1.68-1.32 3-3 3 1.68 0 3 1.32 3 3 0-1.68 1.32-3 3-3z" />
-          </svg>
-          <span>Gemini</span>
-        </div>
-        <div class="tech-logo">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="#3ECF8E">
-            <path
-              d="M12.001 0a12 12 0 00-7.394 21.464l4.088-14.07 9.88 5.61A12.001 12.001 0 0012.001 0zm0 24a12 12 0 007.394-21.464l-4.088 14.07-9.88-5.61A12.001 12.001 0 0012.001 24z" />
-          </svg>
-          <span>Supabase</span>
-        </div>
-        <div class="tech-logo">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="#339933">
-            <path
-              d="M11.859.043C11.895.029 11.93.014 11.966 0c.035.014.071.029.106.043L23.116 6.4c.148.084.238.24.238.41v10.38c0 .17-.09.326-.238.41l-11.044 6.358a.473.473 0 0 1-.464 0L.632 17.6a.48.48 0 0 1-.238-.41V6.81c0-.17.09-.326.238-.41zM2.87 15.352h2.247V8.58h.047l3.704 6.772h1.996V7.48H8.618v6.793h-.047L4.854 7.48H2.87zm9.646-7.872h2.72c2.534 0 4.148 1.488 4.148 3.966 0 2.441-1.614 3.967-4.148 3.967h-2.72zm2.25 6.302h.423c1.233 0 1.838-.726 1.838-2.336 0-1.638-.605-2.345-1.838-2.345h-.423z" />
-          </svg>
-          <span>Node.js</span>
-        </div>
-      </div>
+    <div class="feat-card reveal">
+      <div class="feat-icon">📄</div>
+      <h3>Auto Note Indexing</h3>
+      <p>Drop a PDF, image, or screenshot. ClassCopilot indexes it automatically and makes it searchable forever.</p>
     </div>
-  </section>
-
-  <!-- ============ FEATURES ============ -->
-  <section class="features" id="features">
-    <div class="container">
-      <div class="section-header animate-on-scroll">
-        <span class="section-tag">Features</span>
-        <h2 class="section-title">Everything Your Study Group <span class="gradient-text">Deserves</span></h2>
-        <p class="section-desc">Three superpowers. One WhatsApp group. Zero configuration.</p>
-      </div>
-
-      <div class="features-grid">
-        <!-- Feature 1: Smart Notes -->
-        <div class="feature-card animate-on-scroll" id="feature-notes">
-          <div class="feature-card-glow"></div>
-          <div class="feature-icon-wrap">
-            <div class="feature-icon feature-icon-notes">
-              <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-                <rect x="6" y="4" width="20" height="24" rx="3" stroke="currentColor" stroke-width="2" />
-                <path d="M11 10h10M11 14h10M11 18h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-                <circle cx="22" cy="22" r="6" fill="#25D366" />
-                <path d="M20 22l1.5 1.5L24 20" stroke="white" stroke-width="1.5" stroke-linecap="round"
-                  stroke-linejoin="round" />
-              </svg>
-            </div>
-          </div>
-          <h3 class="feature-title">Smart Note Capture</h3>
-          <p class="feature-desc">
-            Drop a PDF into the group chat. Class Copilot extracts every word,
-            converts it into searchable vectors, and makes it instantly queryable
-            by the entire class.
-          </p>
-          <div class="feature-tags">
-            <span class="tag">PDF Extraction</span>
-            <span class="tag">pgvector</span>
-            <span class="tag">Auto-Index</span>
-          </div>
-        </div>
-
-        <!-- Feature 2: Deadline Tracker -->
-        <div class="feature-card animate-on-scroll" id="feature-deadlines">
-          <div class="feature-card-glow"></div>
-          <div class="feature-icon-wrap">
-            <div class="feature-icon feature-icon-deadline">
-              <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-                <circle cx="16" cy="16" r="11" stroke="currentColor" stroke-width="2" />
-                <path d="M16 10v6l4 3" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                  stroke-linejoin="round" />
-                <circle cx="24" cy="8" r="5" fill="#F97316" /><text x="24" y="10.5" font-size="7" font-weight="700"
-                  fill="white" text-anchor="middle" font-family="Inter">!</text>
-              </svg>
-            </div>
-          </div>
-          <h3 class="feature-title">Auto Deadlines</h3>
-          <p class="feature-desc">
-            Mention a deadline and the bot parses it, schedules a reminder,
-            and pings the group before it's too late.
-          </p>
-          <div class="feature-tags">
-            <span class="tag">Date Parsing</span>
-            <span class="tag">Scheduled Alerts</span>
-          </div>
-        </div>
-
-        <!-- Feature 3: AI Q&A -->
-        <div class="feature-card animate-on-scroll" id="feature-qa">
-          <div class="feature-card-glow"></div>
-          <div class="feature-icon-wrap">
-            <div class="feature-icon feature-icon-qa">
-              <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-                <path d="M6 8a4 4 0 014-4h12a4 4 0 014 4v10a4 4 0 01-4 4H14l-5 4v-4H10a4 4 0 01-4-4V8z"
-                  stroke="currentColor" stroke-width="2" />
-                <circle cx="12" cy="13" r="1.5" fill="currentColor" />
-                <circle cx="16" cy="13" r="1.5" fill="currentColor" />
-                <circle cx="20" cy="13" r="1.5" fill="currentColor" />
-                <circle cx="24" cy="6" r="5" fill="#8B5CF6" /><text x="24" y="8.5" font-size="7" font-weight="700"
-                  fill="white" text-anchor="middle" font-family="Inter">?</text>
-              </svg>
-            </div>
-          </div>
-          <h3 class="feature-title">RAG-Powered Q&A</h3>
-          <p class="feature-desc">
-            Ask any question. The bot searches your class notes via vector similarity
-            and generates accurate answers grounded in your actual material.
-          </p>
-          <div class="feature-tags">
-            <span class="tag">Vector Search</span>
-            <span class="tag">GPT OSS 120B</span>
-          </div>
-        </div>
-
-        <!-- Feature 4: Troll Shield -->
-        <div class="feature-card animate-on-scroll" id="feature-shield">
-          <div class="feature-card-glow"></div>
-          <div class="feature-icon-wrap">
-            <div class="feature-icon feature-icon-shield">
-              <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-                <path d="M16 4L6 9v7c0 6.63 4.27 12.84 10 14.36C21.73 28.84 26 22.63 26 16V9L16 4z"
-                  stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-                <path d="M12 16l3 3 5-6" stroke="#25D366" stroke-width="2.5" stroke-linecap="round"
-                  stroke-linejoin="round" />
-              </svg>
-            </div>
-          </div>
-          <h3 class="feature-title">Troll Shield</h3>
-          <p class="feature-desc">
-            A dedicated 86M guardrail model intercepts every query before it hits
-            the expensive LLM — blocking jailbreaks and prompt injection attacks.
-          </p>
-          <div class="feature-tags">
-            <span class="tag">Prompt Guard</span>
-            <span class="tag">Anti-Jailbreak</span>
-          </div>
-        </div>
-      </div>
+    <div class="feat-card reveal">
+      <div class="feat-icon">📅</div>
+      <h3>Deadline Tracker</h3>
+      <p>Mention a deadline in chat and ClassCopilot captures it, reminding the whole class before it's too late.</p>
     </div>
-  </section>
-
-  <!-- ============ HOW IT WORKS ============ -->
-  <section class="how-it-works" id="how-it-works">
-    <div class="container">
-      <div class="section-header animate-on-scroll">
-        <span class="section-tag">How It Works</span>
-        <h2 class="section-title">From Message to <span class="gradient-text">Magic</span> in Milliseconds</h2>
-        <p class="section-desc">Every message flows through an intelligent pipeline that classifies, processes, and
-          responds — all within your WhatsApp group.</p>
-      </div>
-
-      <div class="pipeline">
-        <div class="pipeline-line"></div>
-
-        <div class="pipeline-step animate-on-scroll" data-step="1">
-          <div class="step-number">01</div>
-          <div class="step-card">
-            <div class="step-icon"><svg width="1em" height="1em" fill="currentColor" xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 256 256">
-                <rect width="256" height="256" fill="none" />
-                <path d="M32,56H224a0,0,0,0,1,0,0V192a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V56A0,0,0,0,1,32,56Z" fill="none"
-                  stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                <polyline points="224 56 128 144 32 56" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-              </svg></div>
-            <h3>Message Captured</h3>
-            <p>The Baileys bridge intercepts every message in real-time — text, PDFs, voice notes, images.</p>
-          </div>
-        </div>
-
-        <div class="pipeline-step animate-on-scroll" data-step="2">
-          <div class="step-number">02</div>
-          <div class="step-card">
-            <div class="step-icon"><svg width="1em" height="1em" fill="currentColor" xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 256 256">
-                <rect width="256" height="256" fill="none" />
-                <path d="M88,136a40,40,0,1,1-40,40v-6.73" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-                <path d="M168,136a40,40,0,1,0,40,40v-6.73" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-                <path d="M72,172H64A48,48,0,0,1,48,78.73V72a40,40,0,0,1,80,0V176" fill="none" stroke="currentColor"
-                  stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                <path d="M184,172h8a48,48,0,0,0,16-93.27V72a40,40,0,0,0-80,0" fill="none" stroke="currentColor"
-                  stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                <path d="M200,112h-4a28,28,0,0,1-28-28V80" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-                <path d="M56,112h4A28,28,0,0,0,88,84V80" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-              </svg></div>
-            <h3>AI Classification</h3>
-            <p>A hybrid Regex + OpenAI GPT OSS 120B classifier instantly sorts messages into NOTE, DEADLINE, QUESTION,
-              or NOISE.
-            </p>
-          </div>
-        </div>
-
-        <div class="pipeline-step animate-on-scroll" data-step="3">
-          <div class="step-number">03</div>
-          <div class="step-card">
-            <div class="step-icon"><svg width="1em" height="1em" fill="currentColor" xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 256 256">
-                <rect width="256" height="256" fill="none" />
-                <path d="M216,112V56a8,8,0,0,0-8-8H48a8,8,0,0,0-8,8v56c0,96,88,120,88,120S216,208,216,112Z" fill="none"
-                  stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                <polyline points="88 136 112 160 168 104" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-              </svg></div>
-            <h3>Security Check</h3>
-            <p>Troll Shield's 86M parameter guardrail verifies the query is legitimate — blocking jailbreaks in
-              real-time.</p>
-          </div>
-        </div>
-
-        <div class="pipeline-step animate-on-scroll" data-step="4">
-          <div class="step-number">04</div>
-          <div class="step-card">
-            <div class="step-icon"><svg width="1em" height="1em" fill="currentColor" xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 256 256">
-                <rect width="256" height="256" fill="none" />
-                <circle cx="112" cy="112" r="80" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-                <line x1="168.57" y1="168.57" x2="224" y2="224" fill="none" stroke="currentColor" stroke-linecap="round"
-                  stroke-linejoin="round" stroke-width="16" />
-              </svg></div>
-            <h3>Vector Search</h3>
-            <p>Supabase pgvector finds the most relevant notes using semantic similarity — not keyword matching.</p>
-          </div>
-        </div>
-
-        <div class="pipeline-step animate-on-scroll" data-step="5">
-          <div class="step-number">05</div>
-          <div class="step-card">
-            <div class="step-icon"><svg width="1em" height="1em" fill="currentColor" xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 256 256">
-                <rect width="256" height="256" fill="none" />
-                <polygon points="160 16 144 96 208 120 96 240 112 160 48 136 160 16" fill="none" stroke="currentColor"
-                  stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-              </svg></div>
-            <h3>Smart Response</h3>
-            <p>GPT OSS 120B synthesizes a grounded answer and replies directly in the group chat within seconds.</p>
-          </div>
-        </div>
-      </div>
+    <div class="feat-card reveal">
+      <div class="feat-icon">🧠</div>
+      <h3>Exam Predictor</h3>
+      <p>Analyzes your class notes and past questions to predict high-probability exam topics. Study smarter.</p>
     </div>
-  </section>
-
-  <!-- ============ ARCHITECTURE ============ -->
-  <section class="architecture" id="architecture">
-    <div class="container">
-      <div class="section-header animate-on-scroll">
-        <span class="section-tag">Architecture</span>
-        <h2 class="section-title">Built for <span class="gradient-text">Reliability</span></h2>
-        <p class="section-desc">Auto-failover across Groq + Gemini ensures your class is never left without an answer.
-          If one is down, the other picks up — seamlessly.</p>
-      </div>
-
-      <div class="arch-diagram animate-on-scroll">
-        <div class="arch-layer arch-layer-wa">
-          <div class="arch-label">WhatsApp Layer</div>
-          <div class="arch-nodes">
-            <div class="arch-node arch-node-wa">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <path d="M79.93,211.11a96,96,0,1,0-35-35h0L32.42,213.46a8,8,0,0,0,10.12,10.12l37.39-12.47Z"
-                    fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
-                    stroke-width="16" />
-                </svg></div>
-              <span>WhatsApp Group</span>
-            </div>
-            <div class="arch-connector arch-connector-horizontal">→</div>
-            <div class="arch-node arch-node-bridge">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <line x1="144" y1="64" x2="184" y2="24" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <line x1="232" y1="72" x2="192" y2="112" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <line x1="224" y1="144" x2="112" y2="32" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <path d="M212,132l-58.63,58.63a32,32,0,0,1-45.25,0L65.37,147.88a32,32,0,0,1,0-45.25L124,44"
-                    fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
-                    stroke-width="16" />
-                  <line x1="86.75" y1="169.25" x2="32" y2="224" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>Baileys Bridge</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="arch-connector-vertical">
-          <div class="arch-arrow-down"></div>
-        </div>
-
-        <div class="arch-layer arch-layer-brain">
-          <div class="arch-label">Intelligence Layer</div>
-          <div class="arch-nodes">
-            <div class="arch-node arch-node-classifier">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <path d="M88,136a40,40,0,1,1-40,40v-6.73" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <path d="M168,136a40,40,0,1,0,40,40v-6.73" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <path d="M72,172H64A48,48,0,0,1,48,78.73V72a40,40,0,0,1,80,0V176" fill="none" stroke="currentColor"
-                    stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  <path d="M184,172h8a48,48,0,0,0,16-93.27V72a40,40,0,0,0-80,0" fill="none" stroke="currentColor"
-                    stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  <path d="M200,112h-4a28,28,0,0,1-28-28V80" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <path d="M56,112h4A28,28,0,0,0,88,84V80" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>AI Classifier</span>
-            </div>
-          </div>
-          <div class="arch-branch">
-            <div class="arch-node arch-node-sm">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <line x1="112" y1="112" x2="176" y2="112" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <line x1="112" y1="144" x2="176" y2="144" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <rect x="40" y="40" width="176" height="176" rx="8" fill="none" stroke="currentColor"
-                    stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  <line x1="80" y1="40" x2="80" y2="216" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>Notes</span>
-            </div>
-            <div class="arch-node arch-node-sm">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <polyline points="128 72 128 128 184 128" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>Deadlines</span>
-            </div>
-            <div class="arch-node arch-node-sm">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <circle cx="128" cy="180" r="12" />
-                  <path d="M128,144v-8c17.67,0,32-12.54,32-28s-14.33-28-32-28S96,92.54,96,108v4" fill="none"
-                    stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  <circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>Questions</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="arch-connector-vertical">
-          <div class="arch-arrow-down"></div>
-        </div>
-
-        <div class="arch-layer arch-layer-ai">
-          <div class="arch-label">AI & Storage Layer</div>
-          <div class="arch-nodes arch-nodes-3">
-            <div class="arch-node arch-node-groq">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <path
-                    d="M191.11,112.89c24-24,25.5-52.55,24.75-65.28a8,8,0,0,0-7.47-7.47c-12.73-.75-41.26.73-65.28,24.75L80,128l48,48Z"
-                    fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
-                    stroke-width="16" />
-                  <path d="M136,72H74.35a8,8,0,0,0-5.65,2.34L34.35,108.69a8,8,0,0,0,4.53,13.57L80,128" fill="none"
-                    stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  <path d="M184,120v61.65a8,8,0,0,1-2.34,5.65l-34.35,34.35a8,8,0,0,1-13.57-4.53L128,176" fill="none"
-                    stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  <path d="M94.56,187.82C90.69,196.31,77.65,216,40,216c0-37.65,19.69-50.69,28.18-54.56" fill="none"
-                    stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>Groq 70B</span>
-              <small>Primary</small>
-            </div>
-            <div class="arch-node arch-node-gemini">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <path
-                    d="M84.27,171.73l-55.09-20.3a7.92,7.92,0,0,1,0-14.86l55.09-20.3,20.3-55.09a7.92,7.92,0,0,1,14.86,0l20.3,55.09,55.09,20.3a7.92,7.92,0,0,1,0,14.86l-55.09,20.3-20.3,55.09a7.92,7.92,0,0,1-14.86,0Z"
-                    fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
-                    stroke-width="16" />
-                  <line x1="176" y1="16" x2="176" y2="64" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <line x1="224" y1="72" x2="224" y2="104" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <line x1="152" y1="40" x2="200" y2="40" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <line x1="208" y1="88" x2="240" y2="88" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>Gemini</span>
-              <small>Fallback</small>
-            </div>
-            <div class="arch-node arch-node-supa">
-              <div class="arch-node-icon"><svg width="1em" height="1em" fill="currentColor"
-                  xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                  <rect width="256" height="256" fill="none" />
-                  <ellipse cx="128" cy="80" rx="88" ry="48" fill="none" stroke="currentColor" stroke-linecap="round"
-                    stroke-linejoin="round" stroke-width="16" />
-                  <path d="M40,80v48c0,26.51,39.4,48,88,48s88-21.49,88-48V80" fill="none" stroke="currentColor"
-                    stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  <path d="M40,128v48c0,26.51,39.4,48,88,48s88-21.49,88-48V128" fill="none" stroke="currentColor"
-                    stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                </svg></div>
-              <span>Supabase</span>
-              <small>pgvector</small>
-            </div>
-          </div>
-        </div>
-      </div>
+    <div class="feat-card reveal">
+      <div class="feat-icon">🔗</div>
+      <h3>Citation Engine</h3>
+      <p>Every answer links back to the exact note or source it came from. No more guessing where info is from.</p>
     </div>
-  </section>
-
-  <!-- ============ COMPARISON ============ -->
-  <section class="compare" id="compare">
-    <div class="container">
-      <div class="section-header animate-on-scroll">
-        <span class="section-tag">Why Us</span>
-        <h2 class="section-title">Why <span class="gradient-text">Class Copilot</span>?</h2>
-        <p class="section-desc">See how we stack up against the alternatives.</p>
-      </div>
-
-      <div class="compare-table-wrap animate-on-scroll">
-        <table class="compare-table">
-          <caption class="visually-hidden">Feature comparison: Class Copilot vs NotebookLM vs Canvas/Blackboard
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col"></th>
-              <th scope="col" class="compare-highlight">
-                <div class="compare-badge">⭐ Recommended</div>
-                Class Copilot
-              </th>
-              <th scope="col">NotebookLM</th>
-              <th scope="col">Canvas / Blackboard</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row" class="compare-feature">Adoption Friction</th>
-              <td class="compare-highlight"><span class="compare-check" aria-label="Yes">✅</span> Zero — it's WhatsApp
-              </td>
-              <td><span class="compare-x" aria-label="No">❌</span> Download & learn new app</td>
-              <td><span class="compare-x" aria-label="No">❌</span> Clunky, separate login</td>
-            </tr>
-            <tr>
-              <th scope="row" class="compare-feature">Multiplayer</th>
-              <td class="compare-highlight"><span class="compare-check" aria-label="Yes">✅</span> Entire class shares
-                one brain</td>
-              <td><span class="compare-x" aria-label="No">❌</span> Built for solo study</td>
-              <td><span class="compare-mid" aria-label="Partial">⚠️</span> Heavily siloed by profs</td>
-            </tr>
-            <tr>
-              <th scope="row" class="compare-feature">Deadline Tracking</th>
-              <td class="compare-highlight"><span class="compare-check" aria-label="Yes">✅</span> Auto-scheduled
-                reminders</td>
-              <td><span class="compare-x" aria-label="No">❌</span> Manual entry required</td>
-              <td><span class="compare-x" aria-label="No">❌</span> Buried in PDFs</td>
-            </tr>
-            <tr>
-              <th scope="row" class="compare-feature">Cost</th>
-              <td class="compare-highlight"><span class="compare-check" aria-label="Yes">✅</span> Virtually free</td>
-              <td><span class="compare-mid" aria-label="Partial">⚠️</span> Paid tiers for heavy use</td>
-              <td><span class="compare-x" aria-label="No">❌</span> Institutions pay $$$</td>
-            </tr>
-            <tr>
-              <th scope="row" class="compare-feature">AI-Powered Q&A</th>
-              <td class="compare-highlight"><span class="compare-check" aria-label="Yes">✅</span> RAG on your notes</td>
-              <td><span class="compare-check" aria-label="Yes">✅</span> Document Q&A</td>
-              <td><span class="compare-x" aria-label="No">❌</span> None</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+    <div class="feat-card reveal">
+      <div class="feat-icon">🌐</div>
+      <h3>Dual Platform</h3>
+      <p>Works equally powerfully on WhatsApp and Telegram. Your entire class, regardless of their app of choice.</p>
     </div>
-  </section>
+  </div>
+</section>
 
-  <!-- ============ ROADMAP ============ -->
-  <section class="roadmap" id="roadmap">
-    <div class="container">
-      <div class="section-header animate-on-scroll">
-        <span class="section-tag">Roadmap</span>
-        <h2 class="section-title">Where We're <span class="gradient-text">Heading</span></h2>
-        <p class="section-desc">Class Copilot is evolving. Here's what's coming next.</p>
-      </div>
+<!-- PLATFORMS -->
+<section class="section" id="platforms" style="padding-top:0">
+  <div class="section-title reveal">
+    <h2>Choose Your <span class="grad-text">Platform</span></h2>
+    <p>Same powerful AI, tailored for each platform's unique experience.</p>
+  </div>
+  <div class="platform-row">
+    <a class="plat-card plat-card-wa reveal" href="/whatsapp">
+      <div class="plat-logo">📱</div>
+      <div class="plat-name" style="color:#25D366">WhatsApp Copilot</div>
+      <div class="plat-desc">Add ClassCopilot to your WhatsApp group. It auto-indexes notes, answers questions, and tracks deadlines — right in your existing chat.</div>
+      <button class="plat-cta plat-cta-wa">📱 Open WhatsApp Copilot →</button>
+    </a>
+    <a class="plat-card plat-card-tg reveal" href="/telegram">
+      <div class="plat-logo">✈️</div>
+      <div class="plat-name" style="color:#229ED9">Telegram Copilot</div>
+      <div class="plat-desc">Add ClassCopilot to your Telegram group. Full AI-powered study assistant with lightning-fast responses, right where your class lives.</div>
+      <button class="plat-cta plat-cta-tg">✈️ Open Telegram Copilot →</button>
+    </a>
+  </div>
+</section>
 
-      <div class="roadmap-timeline">
-        <div class="roadmap-item animate-on-scroll">
-          <div class="roadmap-marker roadmap-now"></div>
-          <div class="roadmap-card">
-            <span class="roadmap-phase">Now — The MVP</span>
-            <ul>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <polyline points="88 136 112 160 168 104" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> WhatsApp listener via Baileys
-              </li>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <polyline points="88 136 112 160 168 104" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> Smart Regex + LLM message classifier
-              </li>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <polyline points="88 136 112 160 168 104" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> RAG Q&A using Supabase pgvector
-              </li>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <polyline points="88 136 112 160 168 104" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> Auto-deadline scheduling
-              </li>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <polyline points="88 136 112 160 168 104" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <circle cx="128" cy="128" r="96" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> Troll Shield guardrails
-              </li>
-            </ul>
-          </div>
-        </div>
+<!-- FOOTER -->
+<footer>
+  <div style="display:flex;align-items:center;gap:10px">
+    <div class="logo-icon" style="width:28px;height:28px;font-size:14px">🤖</div>
+    <span style="font-weight:700;color:#fff">Class<span style="color:var(--cyan)">Copilot</span></span>
+  </div>
+  <p>© 2025 ClassCopilot. Built for students who want to study smarter. 🚀</p>
+  <div style="display:flex;gap:16px">
+    <a href="/whatsapp" style="color:var(--muted);text-decoration:none;font-size:.82rem">WhatsApp</a>
+    <a href="/telegram" style="color:var(--muted);text-decoration:none;font-size:.82rem">Telegram</a>
+    <a href="/dashboard" style="color:var(--muted);text-decoration:none;font-size:.82rem">Dashboard</a>
+  </div>
+</footer>
 
-        <div class="roadmap-item animate-on-scroll">
-          <div class="roadmap-marker roadmap-next"></div>
-          <div class="roadmap-card">
-            <span class="roadmap-phase">Next — Visual & Audio</span>
-            <ul>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <line x1="216" y1="128" x2="216" y2="176" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="192" y1="152" x2="240" y2="152" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="80" y1="40" x2="80" y2="88" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="56" y1="64" x2="104" y2="64" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="168" y1="184" x2="168" y2="216" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="152" y1="200" x2="184" y2="200" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="144" y1="80" x2="176" y2="112" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <rect x="21.49" y="105.37" width="213.02" height="45.25" rx="8"
-                      transform="translate(-53.02 128) rotate(-45)" fill="none" stroke="currentColor"
-                      stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> PYQ Predictor for exam topic mapping
-              </li>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <rect x="88" y="24" width="80" height="144" rx="40" fill="none" stroke="currentColor"
-                      stroke-linecap="round" stroke-linejoin="round" stroke-width="16" />
-                    <line x1="128" y1="200" x2="128" y2="240" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <path d="M200,128a72,72,0,0,1-144,0" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> Voice Note Transcription via Whisper
-              </li>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <rect x="32" y="48" width="192" height="144" rx="16" transform="translate(256 240) rotate(180)"
-                      fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
-                      stroke-width="16" />
-                    <line x1="160" y1="224" x2="96" y2="224" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="32" y1="152" x2="224" y2="152" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                    <line x1="128" y1="192" x2="128" y2="224" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> Web Dashboard for notes outside WhatsApp
-              </li>
-            </ul>
-          </div>
-        </div>
+<!-- THREE.JS -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ═══════════════════════════════════════════
+//  CURSOR
+// ═══════════════════════════════════════════
+const cursor=document.getElementById('cursor');
+const trail=document.getElementById('cursor-trail');
+const spotlight=document.getElementById('spotlight');
+let mx=window.innerWidth/2,my=window.innerHeight/2;
+let tx=mx,ty=my;
+document.addEventListener('mousemove',e=>{
+  mx=e.clientX;my=e.clientY;
+  cursor.style.left=mx+'px';cursor.style.top=my+'px';
+  spotlight.style.background=`radial-gradient(600px circle at ${mx}px ${my}px,#0a224088 0%,transparent 70%)`;
+});
+function animTrail(){tx+=(mx-tx)*.12;ty+=(my-ty)*.12;trail.style.left=tx+'px';trail.style.top=ty+'px';requestAnimationFrame(animTrail);}
+animTrail();
+document.addEventListener('mousedown',()=>{cursor.style.width='10px';cursor.style.height='10px';});
+document.addEventListener('mouseup',()=>{cursor.style.width='16px';cursor.style.height='16px';});
 
-        <div class="roadmap-item animate-on-scroll">
-          <div class="roadmap-marker roadmap-future"></div>
-          <div class="roadmap-card">
-            <span class="roadmap-phase">Future — Multi-modal</span>
-            <ul>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <path
-                      d="M208,208H48a16,16,0,0,1-16-16V80A16,16,0,0,1,48,64H80L96,40h64l16,24h32a16,16,0,0,1,16,16V192A16,16,0,0,1,208,208Z"
-                      fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
-                      stroke-width="16" />
-                    <circle cx="128" cy="132" r="36" fill="none" stroke="currentColor" stroke-linecap="round"
-                      stroke-linejoin="round" stroke-width="16" />
-                  </svg></div> Handwritten Notes via OCR/Vision
-              </li>
-              <li class="roadmap-list-item">
-                <div class="roadmap-icon"><svg width="1em" height="1em" fill="currentColor"
-                    xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-                    <rect width="256" height="256" fill="none" />
-                    <path
-                      d="M64,216a8,8,0,0,1-8-8V165.31a28,28,0,1,1,0-50.62V72a8,8,0,0,1,8-8h46.69a28,28,0,1,1,50.61,0H208a8,8,0,0,1,8,8v42.69a28,28,0,1,0,0,50.62V208a8,8,0,0,1-8,8Z"
-                      fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"
-                      stroke-width="16" />
-                  </svg></div> Multi-Subject Routing for mega-groups
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
+// ═══════════════════════════════════════════
+//  CLICK PARTICLES
+// ═══════════════════════════════════════════
+document.addEventListener('click',e=>{
+  // Ripple
+  const r=document.createElement('div');
+  r.className='ripple';
+  r.style.left=e.clientX+'px';r.style.top=e.clientY+'px';
+  document.body.appendChild(r);
+  setTimeout(()=>r.remove(),700);
+  // Particles burst
+  const colors=['#00ff88','#38bdf8','#a855f7','#fbbf24','#ff6b6b'];
+  for(let i=0;i<16;i++){
+    const p=document.createElement('div');
+    p.className='particle';
+    const size=4+Math.random()*6;
+    const angle=Math.random()*Math.PI*2;
+    const dist=60+Math.random()*80;
+    p.style.cssText=`left:${e.clientX}px;top:${e.clientY}px;width:${size}px;height:${size}px;background:${colors[Math.floor(Math.random()*colors.length)]};--tx:${Math.cos(angle)*dist}px;--ty:${Math.sin(angle)*dist}px;`;
+    document.body.appendChild(p);
+    setTimeout(()=>p.remove(),900);
+  }
+});
 
-  <!-- ============ GET STARTED (CTA) ============ -->
-  <section class="cta-section" id="get-started">
-    <div class="container">
-      <div class="cta-card animate-on-scroll">
-        <div class="cta-glow"></div>
-        <h2 class="cta-title">Ready to Give Your Class <span class="gradient-text">Superpowers</span>?</h2>
-        <p class="cta-desc">Set up in 60 seconds. No signups. No downloads. Just your WhatsApp group + Class Copilot.
-        </p>
-        <div class="cta-steps">
-          <div class="cta-step">
-            <div class="cta-step-num">1</div>
-            <span>Clone the repo</span>
-          </div>
-          <div class="cta-step-arrow">→</div>
-          <div class="cta-step">
-            <div class="cta-step-num">2</div>
-            <span>Add API keys</span>
-          </div>
-          <div class="cta-step-arrow">→</div>
-          <div class="cta-step">
-            <div class="cta-step-num">3</div>
-            <span>Scan QR code</span>
-          </div>
-          <div class="cta-step-arrow">→</div>
-          <div class="cta-step">
-            <div class="cta-step-num">4</div>
-            <span>Study smarter</span>
-          </div>
-        </div>
-        <a href="dashboard.html" class="btn-dashboard" id="dashboard-cta">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="3" y="12" width="4" height="9" rx="1" fill="white" opacity="0.7" />
-            <rect x="10" y="7" width="4" height="14" rx="1" fill="white" opacity="0.85" />
-            <rect x="17" y="3" width="4" height="18" rx="1" fill="white" />
-            <path d="M5 10l5-4 4 2 5-5" stroke="white" stroke-width="2" stroke-linecap="round"
-              stroke-linejoin="round" />
-          </svg>
-          <span>View Live Dashboard</span>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-              stroke-linejoin="round" />
-          </svg>
-        </a>
-        <div class="cta-or-divider"><span>or deploy it yourself</span></div>
-        <div class="cta-code">
-          <code>git clone https://github.com/Rishavroy-2006/Class-Copilot.git</code>
-          <button class="cta-copy" id="copy-btn" title="Copy to clipboard">
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-              <rect x="6" y="6" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.5" />
-              <path d="M12 6V4a2 2 0 00-2-2H4a2 2 0 00-2 2v6a2 2 0 002 2h2" stroke="currentColor" stroke-width="1.5" />
-            </svg>
-          </button>
-        </div>
-      </div>
-    </div>
-  </section>
+// ═══════════════════════════════════════════
+//  THREE.JS STARFIELD BACKGROUND
+// ═══════════════════════════════════════════
+function launch3DScene(){
+  if(typeof THREE==='undefined'){setTimeout(launch3DScene,100);return;}
+  const canvas=document.getElementById('bg-canvas');
+  const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  renderer.setSize(window.innerWidth,window.innerHeight);
+  const scene=new THREE.Scene();
+  const camera=new THREE.PerspectiveCamera(75,window.innerWidth/window.innerHeight,.1,1000);
+  camera.position.z=5;
 
-  <!-- ============ FOOTER ============ -->
-  <footer class="footer">
-    <div class="container">
-      <div class="footer-grid">
-        <div class="footer-brand">
-          <a href="#hero" class="nav-logo">
-            <div class="logo-icon">
-              <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
-                <rect width="32" height="32" rx="8" fill="url(#logoGrad2)" />
-                <path
-                  d="M16 6C10.48 6 6 10.18 6 15.31C6 17.97 7.23 20.37 9.21 22.03L8.1 25.5L11.82 24.3C13.11 24.87 14.52 25.18 16 25.18C21.52 25.18 26 21 26 15.87C26 10.74 21.52 6 16 6Z"
-                  fill="white" opacity="0.9" />
-                <circle cx="12" cy="15" r="1.5" fill="url(#logoGrad2)" />
-                <circle cx="16" cy="15" r="1.5" fill="url(#logoGrad2)" />
-                <circle cx="20" cy="15" r="1.5" fill="url(#logoGrad2)" />
-                <defs>
-                  <linearGradient id="logoGrad2" x1="0" y1="0" x2="32" y2="32">
-                    <stop stop-color="#25D366" />
-                    <stop offset="1" stop-color="#128C7E" />
-                  </linearGradient>
-                </defs>
-              </svg>
-            </div>
-            <span class="logo-text">Class<span class="logo-accent">Copilot</span></span>
-          </a>
-          <p class="footer-tagline">The first AI agent built for your entire class.</p>
-        </div>
-        <div class="footer-links">
-          <h4>Product</h4>
-          <a href="#features">Features</a>
-          <a href="#how-it-works">How It Works</a>
-          <a href="#architecture">Architecture</a>
-          <a href="#roadmap">Roadmap</a>
-        </div>
-        <div class="footer-links">
-          <h4>Tech Stack</h4>
-          <a href="https://github.com/WhiskeySockets/Baileys" target="_blank" rel="noopener">Baileys</a>
-          <a href="https://groq.com" target="_blank" rel="noopener">Groq</a>
-          <a href="https://ai.google.dev" target="_blank" rel="noopener">Gemini</a>
-          <a href="https://supabase.com" target="_blank" rel="noopener">Supabase</a>
-        </div>
-        <div class="footer-links">
-          <h4>Legal</h4>
-          <a href="https://github.com/Rishavroy-2006/Class-Copilot/blob/main/LICENSE" target="_blank" rel="noopener">MIT
-            License</a>
-        </div>
-      </div>
-      <div class="footer-bottom">
-        <p>©️ 2026 Class Copilot. Open source under MIT License.</p>
-      </div>
-    </div>
-  </footer>
+  // Stars
+  const starGeo=new THREE.BufferGeometry();
+  const starCount=1800;
+  const positions=new Float32Array(starCount*3);
+  const colors2=new Float32Array(starCount*3);
+  for(let i=0;i<starCount;i++){
+    positions[i*3]=(Math.random()-.5)*60;
+    positions[i*3+1]=(Math.random()-.5)*60;
+    positions[i*3+2]=(Math.random()-.5)*60;
+    const c=Math.random()>.5?[0,.8,.53]:[.22,.74,.98];
+    colors2[i*3]=c[0];colors2[i*3+1]=c[1];colors2[i*3+2]=c[2];
+  }
+  starGeo.setAttribute('position',new THREE.BufferAttribute(positions,3));
+  starGeo.setAttribute('color',new THREE.BufferAttribute(colors2,3));
+  const starMat=new THREE.PointsMaterial({size:.12,vertexColors:true,transparent:true,opacity:.8});
+  scene.add(new THREE.Points(starGeo,starMat));
 
-  <!-- Cursor glow effect -->
-  <div class="cursor-glow" id="cursor-glow"></div>
+  // Neon ring (decorative)
+  const ringGeo=new THREE.TorusGeometry(3.5,.008,16,120);
+  const ringMat=new THREE.MeshBasicMaterial({color:0x00ff88,transparent:true,opacity:.18});
+  const ring=new THREE.Mesh(ringGeo,ringMat);
+  ring.rotation.x=Math.PI*.5;ring.position.y=-1.2;
+  scene.add(ring);
+  const ring2=new THREE.Mesh(new THREE.TorusGeometry(4.5,.006,16,120),new THREE.MeshBasicMaterial({color:0x38bdf8,transparent:true,opacity:.12}));
+  ring2.rotation.x=Math.PI*.5;ring2.position.y=-1.2;
+  scene.add(ring2);
 
-  <script src="script.js" defer></script>
+  window.addEventListener('resize',()=>{
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+  });
+
+  let mouseX=0,mouseY=0;
+  document.addEventListener('mousemove',e=>{mouseX=(e.clientX/window.innerWidth-.5)*2;mouseY=(e.clientY/window.innerHeight-.5)*2;});
+
+  (function animate(){
+    requestAnimationFrame(animate);
+    scene.rotation.y+=.0003;
+    scene.rotation.x+=.0001;
+    camera.position.x+=(mouseX*.5-camera.position.x)*.02;
+    camera.position.y+=(-mouseY*.3-camera.position.y)*.02;
+    ring.rotation.z+=.004;
+    ring2.rotation.z-=.003;
+    renderer.render(scene,camera);
+  })();
+}
+launch3DScene();
+
+// ═══════════════════════════════════════════
+//  PARALLAX FLOATING ICONS
+// ═══════════════════════════════════════════
+const floatIcons=document.querySelectorAll('.float-icon');
+document.addEventListener('mousemove',e=>{
+  const cx=window.innerWidth/2,cy=window.innerHeight/2;
+  const dx=(e.clientX-cx)/cx,dy=(e.clientY-cy)/cy;
+  floatIcons.forEach(el=>{
+    const d=parseFloat(el.dataset.depth||.3);
+    const ox=dx*d*28,oy=dy*d*18;
+    el.style.marginLeft=ox+'px';el.style.marginTop=oy+'px';
+  });
+});
+
+// ═══════════════════════════════════════════
+//  ROBOT HEAD TRACKING
+// ═══════════════════════════════════════════
+const robot=document.getElementById('robot');
+document.addEventListener('mousemove',e=>{
+  const rect=robot.getBoundingClientRect();
+  const rx=rect.left+rect.width/2,ry=rect.top+rect.height/2;
+  const dx=e.clientX-rx,dy=e.clientY-ry;
+  const angle=Math.atan2(dy,dx)*(180/Math.PI);
+  const tilt=Math.max(-12,Math.min(12,dx/50));
+  robot.style.filter=`drop-shadow(0 0 ${20+Math.abs(tilt)}px #00ff8866)`;
+});
+
+// ═══════════════════════════════════════════
+//  CHAT WINDOW ANIMATION
+// ═══════════════════════════════════════════
+const chatMessages=[
+  {type:'user',text:'Does anyone have notes on Binary Search Trees? 😅'},
+  {type:'bot',text:'<strong>Found 3 relevant notes on BST!</strong><br>Here\'s a summary:<br><br>🌲 <strong>BST Properties:</strong> Left child &lt; parent &lt; right child<br>⏱️ <strong>Time Complexity:</strong> O(log n) avg, O(n) worst<br>🔑 <strong>Key Operations:</strong> Insert, Delete, Search<br><small style="color:#64748b"><em>Source: Lecture 7 Notes (uploaded by Arjun)</em></small>'},
+  {type:'user',text:'Can you explain AVL trees too?'},
+  {type:'bot',text:'Sure! AVL trees are self-balancing BSTs 🌳<br><br>✅ <strong>Balance Factor:</strong> height(left) - height(right) ∈ {-1, 0, 1}<br>🔄 <strong>Rotations:</strong> LL, LR, RL, RR<br>📊 <strong>Always O(log n)</strong> for all operations'},
+];
+
+function buildChatMsg(msg){
+  const wrap=document.createElement('div');wrap.className='chat-msg';
+  if(msg.type==='user'){
+    wrap.innerHTML=`<div style="flex:1"></div><div class="msg-bubble user">${msg.text}<div class="msg-time">9:41 PM ✓✓</div></div>`;
+  } else {
+    wrap.innerHTML=`<div class="msg-avatar">🤖</div><div class="msg-bubble">${msg.text}<div class="msg-time">9:41 PM</div></div>`;
+  }
+  return wrap;
+}
+
+function runChatAnim(){
+  const body=document.getElementById('chatBody');
+  body.innerHTML='';
+  let delay=0;
+  chatMessages.forEach((msg,i)=>{
+    delay+=i===0?600:1600;
+    // Show typing if bot
+    if(msg.type==='bot'){
+      setTimeout(()=>{
+        const tw=document.createElement('div');tw.className='typing-wrap';
+        tw.innerHTML=`<div class="msg-avatar">🤖</div><div class="typing-bubble"><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div>`;
+        body.appendChild(tw);
+        setTimeout(()=>tw.classList.add('show'),50);
+        setTimeout(()=>{
+          tw.remove();
+          const m=buildChatMsg(msg);body.appendChild(m);
+          setTimeout(()=>m.classList.add('show'),50);
+        },1200);
+      },delay);
+      delay+=1300;
+    } else {
+      setTimeout(()=>{
+        const m=buildChatMsg(msg);body.appendChild(m);
+        setTimeout(()=>m.classList.add('show'),50);
+      },delay);
+    }
+  });
+  // Loop
+  setTimeout(runChatAnim, delay+3500);
+}
+runChatAnim();
+
+// ═══════════════════════════════════════════
+//  SCROLL REVEAL
+// ═══════════════════════════════════════════
+const revealEls=document.querySelectorAll('.reveal');
+const io=new IntersectionObserver(entries=>{
+  entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add('vis');}});
+},{threshold:.12});
+revealEls.forEach(el=>io.observe(el));
+
+// ═══════════════════════════════════════════
+//  COUNT-UP ANIMATION
+// ═══════════════════════════════════════════
+const statEls=document.querySelectorAll('[data-target]');
+const countIo=new IntersectionObserver(entries=>{
+  entries.forEach(e=>{
+    if(!e.isIntersecting)return;
+    const el=e.target;
+    const target=parseInt(el.dataset.target);
+    let cur=0;const dur=2000;const start=performance.now();
+    function update(now){
+      const t=Math.min((now-start)/dur,1);
+      cur=Math.floor(t*target);
+      el.textContent=cur>=1000?(cur>=100000?Math.floor(cur/1000)+'K+':cur.toLocaleString()):cur+'%'===el.dataset.target+'%'?cur+'%':cur;
+      if(t<1)requestAnimationFrame(update);
+      else el.textContent=target>=100000?Math.floor(target/1000)+'K+':target>=1000?target.toLocaleString():target===99?'99%':target;
+    }
+    requestAnimationFrame(update);
+    countIo.unobserve(el);
+  });
+},{threshold:.5});
+statEls.forEach(el=>countIo.observe(el));
+
+// ═══════════════════════════════════════════
+//  3D TILT ON FEATURE CARDS
+// ═══════════════════════════════════════════
+document.querySelectorAll('.feat-card,.plat-card').forEach(card=>{
+  card.addEventListener('mousemove',e=>{
+    const rect=card.getBoundingClientRect();
+    const x=(e.clientX-rect.left)/rect.width-.5;
+    const y=(e.clientY-rect.top)/rect.height-.5;
+    card.style.transform=`translateY(-6px) rotateY(${x*12}deg) rotateX(${-y*8}deg)`;
+    card.style.boxShadow=`${-x*20}px ${-y*20}px 40px rgba(56,189,248,.12)`;
+  });
+  card.addEventListener('mouseleave',()=>{
+    card.style.transform='';card.style.boxShadow='';
+  });
+});
+
+// ═══════════════════════════════════════════
+//  FLOAT ICON CLICK FEEDBACK
+// ═══════════════════════════════════════════
+floatIcons.forEach(icon=>{
+  icon.addEventListener('click',e=>{
+    e.stopPropagation();
+    icon.style.transform='scale(1.3) rotate(15deg)';
+    setTimeout(()=>icon.style.transform='',400);
+    const title=icon.getAttribute('title');
+    if(title&&title.includes('WhatsApp'))window.location.href='/whatsapp';
+    if(title&&title.includes('Telegram'))window.location.href='/telegram';
+  });
+});
+</script>
 </body>
-
 </html>

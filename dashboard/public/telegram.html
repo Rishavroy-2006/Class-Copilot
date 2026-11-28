@@ -1,0 +1,1604 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, shrink-to-fit=no" />
+  <meta name="theme-color" content="#030712" />
+  <title>ClassCopilot — AI Agent for Your Telegram Study Group</title>
+  <meta name="description"
+    content="The first AI agent that lives inside your Telegram group — capturing notes, tracking deadlines, and answering questions from your class material." />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet" />
+
+  <!-- Three.js for 3D Background Particles & Lighting -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+    integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu" crossorigin="anonymous"
+    defer></script>
+
+  <style>
+    /* =========================================
+       TELEGRAM CLASSCOPILOT THEME & STYLING
+       Matches Reference Design Precisely
+       ========================================= */
+    :root {
+      --bg-dark: #030712;
+      --bg-card: rgba(15, 23, 42, 0.7);
+      --bg-card-border: rgba(56, 189, 248, 0.15);
+      --tg-blue-light: #38bdf8;
+      --tg-blue: #0284c7;
+      --tg-blue-deep: #2563eb;
+      --tg-cyan: #06b6d4;
+      --text-white: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --font-main: 'Inter', sans-serif;
+      --font-display: 'Space Grotesk', 'Inter', sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--bg-dark);
+      color: var(--text-white);
+      font-family: var(--font-main);
+    }
+
+    body {
+      overflow-x: hidden;
+      min-height: 100vh;
+      background: radial-gradient(circle at 50% 10%, #0d1b3e 0%, #060913 60%, #02040a 100%);
+      position: relative;
+    }
+
+    /* 3D Canvas Background */
+    #tg-canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.85;
+    }
+
+    /* Ambient Nebulae & Light Rays */
+    .ambient-glow-left {
+      position: absolute;
+      top: 15%;
+      left: 10%;
+      width: 500px;
+      height: 500px;
+      background: radial-gradient(circle, rgba(14, 165, 233, 0.18) 0%, rgba(3, 7, 18, 0) 70%);
+      border-radius: 50%;
+      filter: blur(80px);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .ambient-glow-right {
+      position: absolute;
+      top: 25%;
+      right: 5%;
+      width: 650px;
+      height: 650px;
+      background: radial-gradient(circle, rgba(37, 99, 235, 0.16) 0%, rgba(3, 7, 18, 0) 70%);
+      border-radius: 50%;
+      filter: blur(100px);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* Curved Blue Light Arc SVG */
+    .curved-light-ray {
+      position: absolute;
+      top: 18%;
+      left: 36%;
+      width: 580px;
+      height: 480px;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 0.75;
+      filter: drop-shadow(0 0 16px rgba(56, 189, 248, 0.6));
+    }
+
+    /* ============ NAVBAR ============ */
+    .tg-nav {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 80px;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4rem;
+      backdrop-filter: blur(20px);
+      background: rgba(6, 9, 19, 0.6);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 1.45rem;
+      letter-spacing: -0.02em;
+    }
+
+    .tg-logo-circle {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #24A1DE 0%, #0088cc 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 20px rgba(36, 161, 222, 0.45);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 2.2rem;
+    }
+
+    .nav-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.95rem;
+      font-weight: 500;
+      transition: color 0.2s ease;
+    }
+
+    .nav-link:hover {
+      color: #ffffff;
+    }
+
+    .nav-right-actions {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .btn-switch-platform {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 16px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: #94a3b8;
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 500;
+      transition: all 0.25s ease;
+    }
+
+    .btn-switch-platform:hover {
+      color: #25D366;
+      border-color: rgba(37, 211, 102, 0.4);
+      background: rgba(37, 211, 102, 0.08);
+    }
+
+    .btn-connect-tg {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 22px;
+      border-radius: 9999px;
+      background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+      color: #ffffff;
+      text-decoration: none;
+      font-size: 0.95rem;
+      font-weight: 600;
+      box-shadow: 0 4px 20px rgba(14, 165, 233, 0.4);
+      transition: all 0.25s ease;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+
+    .btn-connect-tg:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 30px rgba(14, 165, 233, 0.6);
+      filter: brightness(1.1);
+    }
+
+    /* ============ HERO SECTION ============ */
+    .hero-container {
+      position: relative;
+      z-index: 10;
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 130px 2.5rem 80px 2.5rem;
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 40px;
+      align-items: center;
+      min-height: 90vh;
+    }
+
+    .hero-left {
+      position: relative;
+    }
+
+    /* Badge */
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px;
+      border-radius: 9999px;
+      background: rgba(14, 165, 233, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      color: #38bdf8;
+      font-size: 0.88rem;
+      font-weight: 500;
+      margin-bottom: 24px;
+      box-shadow: 0 0 15px rgba(56, 189, 248, 0.15);
+    }
+
+    .badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #38bdf8;
+      box-shadow: 0 0 8px #38bdf8;
+      animation: pulse-dot 2s infinite ease-in-out;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+
+    /* Main Heading */
+    .hero-title {
+      font-size: 4.2rem;
+      line-height: 1.08;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      margin-bottom: 24px;
+      font-family: var(--font-display);
+    }
+
+    .gradient-blue-text {
+      background: linear-gradient(135deg, #38bdf8 0%, #2563eb 60%, #60a5fa 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      display: inline-block;
+      filter: drop-shadow(0 0 35px rgba(56, 189, 248, 0.35));
+    }
+
+    /* Subtitle */
+    .hero-desc {
+      font-size: 1.15rem;
+      line-height: 1.65;
+      color: var(--text-muted);
+      max-width: 580px;
+      margin-bottom: 34px;
+      font-weight: 400;
+    }
+
+    /* CTAs */
+    .hero-btn-group {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 48px;
+    }
+
+    .btn-add-tg {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 30px;
+      border-radius: 9999px;
+      background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+      color: #ffffff;
+      font-size: 1.05rem;
+      font-weight: 600;
+      text-decoration: none;
+      box-shadow: 0 8px 30px rgba(14, 165, 233, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      transition: all 0.3s ease;
+    }
+
+    .btn-add-tg:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 36px rgba(14, 165, 233, 0.65);
+      filter: brightness(1.1);
+    }
+
+    .btn-learn-more {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 14px 26px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e2e8f0;
+      font-size: 1.05rem;
+      font-weight: 500;
+      text-decoration: none;
+      transition: all 0.25s ease;
+    }
+
+    .btn-learn-more:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    /* 4 Feature Pills Row */
+    .feature-pills-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .pill-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 18px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      color: #e2e8f0;
+      font-size: 0.9rem;
+      font-weight: 500;
+      backdrop-filter: blur(12px);
+      transition: all 0.25s ease;
+      cursor: default;
+    }
+
+    .pill-card:hover {
+      border-color: rgba(56, 189, 248, 0.4);
+      background: rgba(20, 32, 58, 0.85);
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }
+
+    .pill-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      color: #38bdf8;
+    }
+
+    /* Floating 3D Telegram Paper Plane In Space */
+    .floating-plane-3d {
+      position: absolute;
+      top: 15%;
+      right: -80px;
+      width: 140px;
+      height: 140px;
+      filter: drop-shadow(0 0 35px rgba(56, 189, 248, 0.65));
+      animation: float-plane 6s ease-in-out infinite;
+      pointer-events: none;
+      z-index: 15;
+    }
+
+    @keyframes float-plane {
+      0%, 100% {
+        transform: translateY(0) rotate(0deg) scale(1);
+      }
+      50% {
+        transform: translateY(-16px) rotate(4deg) scale(1.05);
+      }
+    }
+
+    /* ============ HERO RIGHT: TELEGRAM CHAT MOCKUP ============ */
+    .hero-right {
+      position: relative;
+      display: flex;
+      justify-content: center;
+    }
+
+    .tg-window {
+      width: 100%;
+      max-width: 530px;
+      background: #0f172a;
+      border-radius: 20px;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8), 0 0 40px rgba(14, 165, 233, 0.2);
+      backdrop-filter: blur(25px);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      z-index: 5;
+    }
+
+    /* macOS Window Controls */
+    .tg-window-header {
+      padding: 12px 16px 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      background: rgba(15, 23, 42, 0.95);
+    }
+
+    .window-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+    }
+
+    .dot-red { background: #ff5f56; }
+    .dot-yellow { background: #ffbd2e; }
+    .dot-green { background: #27c93f; }
+
+    /* TG Chat Sub-Header */
+    .tg-chat-bar {
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(17, 24, 39, 0.95);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .tg-chat-user {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .tg-back-btn {
+      color: #94a3b8;
+      cursor: pointer;
+    }
+
+    .tg-avatar-wrap {
+      position: relative;
+    }
+
+    .tg-avatar {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #24A1DE 0%, #0088cc 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .tg-user-info {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tg-user-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .verified-badge {
+      color: #38bdf8;
+      display: inline-flex;
+    }
+
+    .tg-user-subtitle {
+      font-size: 0.78rem;
+      color: #94a3b8;
+    }
+
+    .tg-header-icons {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      color: #94a3b8;
+    }
+
+    /* TG Messages Area */
+    .tg-messages-body {
+      padding: 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: radial-gradient(circle at 50% 30%, #111a2f 0%, #0b1120 100%);
+      min-height: 460px;
+      max-height: 480px;
+      overflow-y: auto;
+      scroll-behavior: smooth;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(56, 189, 248, 0.2) transparent;
+    }
+
+    .tg-messages-body::-webkit-scrollbar {
+      width: 5px;
+    }
+
+    .tg-messages-body::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.25);
+      border-radius: 4px;
+    }
+
+    /* Message Animation Like a Live Video */
+    .tg-msg-anim {
+      opacity: 0;
+      transform: translateY(14px) scale(0.96);
+      animation: tgMsgAppear 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+      animation-delay: var(--delay);
+    }
+
+    @keyframes tgMsgAppear {
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    /* Live Simulation Indicator */
+    .live-sim-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 9999px;
+      color: #fca5a5;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .live-red-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ef4444;
+      box-shadow: 0 0 8px #ef4444;
+      animation: pulse-dot 1.2s infinite;
+    }
+
+    /* User Message Bubble */
+    .msg-user-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .msg-user-bubble {
+      max-width: 82%;
+      background: #1d4ed8;
+      color: #ffffff;
+      padding: 12px 16px;
+      border-radius: 18px 18px 4px 18px;
+      font-size: 0.93rem;
+      line-height: 1.45;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.25);
+    }
+
+    .msg-meta {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+      font-size: 0.72rem;
+      color: #93c5fd;
+      margin-top: 4px;
+    }
+
+    /* Bot Message Bubble */
+    .msg-bot-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .bot-avatar-circle {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: #1e293b;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.25rem;
+      flex-shrink: 0;
+      position: relative;
+    }
+
+    .online-indicator {
+      position: absolute;
+      bottom: 1px;
+      right: 1px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #22c55e;
+      border: 2px solid #0f172a;
+    }
+
+    .msg-bot-bubble {
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 4px 18px 18px 18px;
+      padding: 14px 16px;
+      color: #e2e8f0;
+      font-size: 0.9rem;
+      line-height: 1.5;
+      max-width: 86%;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+    }
+
+    .bot-bubble-author {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: #38bdf8;
+      margin-bottom: 4px;
+    }
+
+    .bot-notes-list {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .bot-source-footer {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.76rem;
+      color: #94a3b8;
+    }
+
+    /* Document Attachment Card */
+    .msg-doc-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-left: 48px;
+    }
+
+    .doc-bubble-card {
+      background: rgba(30, 41, 59, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 290px;
+    }
+
+    .doc-left-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .doc-icon-sq {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: #0284c7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+    }
+
+    .doc-names {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .doc-author {
+      font-size: 0.78rem;
+      color: #38bdf8;
+      font-weight: 600;
+    }
+
+    .doc-title {
+      font-size: 0.86rem;
+      color: #ffffff;
+      font-weight: 500;
+    }
+
+    .doc-meta {
+      font-size: 0.72rem;
+      color: #94a3b8;
+    }
+
+    .doc-download-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #94a3b8;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .doc-download-btn:hover {
+      background: #0284c7;
+      color: #ffffff;
+    }
+
+    /* Telegram Input Bar */
+    .tg-input-bar {
+      padding: 12px 16px;
+      background: #0f172a;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .tg-icon-btn {
+      color: #94a3b8;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 0.2s;
+    }
+
+    .tg-icon-btn:hover {
+      color: #ffffff;
+    }
+
+    .tg-input-field {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #ffffff;
+      font-size: 0.92rem;
+    }
+
+    .tg-input-field::placeholder {
+      color: #64748b;
+    }
+
+    .tg-send-circle {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: #0284c7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      box-shadow: 0 2px 10px rgba(2, 132, 199, 0.5);
+    }
+
+    .tg-send-circle:hover {
+      transform: scale(1.06);
+      background: #0ea5e9;
+    }
+
+    /* ============ SECTION STYLING ============ */
+    .section-container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 100px 2rem;
+      position: relative;
+      z-index: 10;
+    }
+
+    .section-header {
+      text-align: center;
+      max-width: 760px;
+      margin: 0 auto 60px auto;
+    }
+
+    .section-badge {
+      display: inline-block;
+      padding: 6px 16px;
+      border-radius: 9999px;
+      background: rgba(14, 165, 233, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      color: #38bdf8;
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 16px;
+    }
+
+    .section-title {
+      font-size: 2.8rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 16px;
+      font-family: var(--font-display);
+    }
+
+    .section-subtitle {
+      font-size: 1.1rem;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+
+    /* Grid Cards */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 28px;
+    }
+
+    .feature-card {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 20px;
+      padding: 36px 30px;
+      backdrop-filter: blur(16px);
+      transition: all 0.3s ease;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .feature-card:hover {
+      transform: translateY(-4px);
+      border-color: rgba(56, 189, 248, 0.4);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4), 0 0 30px rgba(14, 165, 233, 0.15);
+    }
+
+    .feature-icon-circle {
+      width: 54px;
+      height: 54px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.2) 0%, rgba(37, 99, 235, 0.15) 100%);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 22px;
+      color: #38bdf8;
+    }
+
+    .feature-card-title {
+      font-size: 1.35rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: #ffffff;
+    }
+
+    .feature-card-desc {
+      font-size: 0.95rem;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+
+    /* Responsive */
+    @media (max-width: 1080px) {
+      .hero-container {
+        grid-template-columns: 1fr;
+        padding-top: 120px;
+        text-align: center;
+      }
+      .hero-desc {
+        margin: 0 auto 34px auto;
+      }
+      .hero-btn-group, .feature-pills-row {
+        justify-content: center;
+      }
+      .floating-plane-3d {
+        display: none;
+      }
+      .curved-light-ray {
+        display: none;
+      }
+      .tg-nav {
+        padding: 0 1.5rem;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <!-- 3D Background Canvas -->
+  <canvas id="tg-canvas"></canvas>
+
+  <!-- Ambient Light Glows -->
+  <div class="ambient-glow-left" aria-hidden="true"></div>
+  <div class="ambient-glow-right" aria-hidden="true"></div>
+
+  <!-- Curved Blue Light Ray Connecting Hero to Chat Window -->
+  <svg class="curved-light-ray" viewBox="0 0 600 500" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M 40 180 Q 240 120, 360 220 T 560 300" stroke="url(#lightGrad)" stroke-width="3" stroke-linecap="round" />
+    <path d="M 60 170 Q 230 80, 390 190 T 580 290" stroke="url(#lightGradSubtle)" stroke-width="1.5" stroke-dasharray="8 6" />
+    <defs>
+      <linearGradient id="lightGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.9" />
+        <stop offset="50%" stop-color="#2563eb" stop-opacity="0.6" />
+        <stop offset="100%" stop-color="#0284c7" stop-opacity="0" />
+      </linearGradient>
+      <linearGradient id="lightGradSubtle" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.5" />
+        <stop offset="100%" stop-color="#3b82f6" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <!-- ============ NAVBAR ============ -->
+  <nav class="tg-nav">
+    <a href="/telegram" class="nav-brand">
+      <div class="tg-logo-circle">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <path d="M21.5 3.5L2.5 11.5L9.5 14.5L12 21.5L15 16.5L19.5 19.5L21.5 3.5Z" fill="white" />
+          <path d="M9.5 14.5L17.5 7.5L12 16.5" fill="#e0f2fe" opacity="0.6" />
+        </svg>
+      </div>
+      <span>Class<span style="color:#38bdf8;">Copilot</span></span>
+    </a>
+
+    <div class="nav-links">
+      <a href="#features" class="nav-link">Features</a>
+      <a href="#how-it-works" class="nav-link">How It Works</a>
+      <a href="#architecture" class="nav-link">Architecture</a>
+      <a href="#compare" class="nav-link">Compare</a>
+      <a href="#roadmap" class="nav-link">Roadmap</a>
+    </div>
+
+    <div class="nav-right-actions">
+      <!-- Switch to Main Portal / WhatsApp Hub -->
+      <a href="/" class="btn-switch-platform" title="Go to Platform Hub">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+        </svg>
+        <span>Hub</span>
+      </a>
+
+      <a href="/whatsapp" class="btn-switch-platform" title="Switch to WhatsApp Copilot">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="#25D366">
+          <path d="M12 2C6.48 2 2 6.48 2 12c0 1.85.5 3.58 1.38 5.08L2 22l5.08-1.34A9.94 9.94 0 0 0 12 22c5.52 0 10-4.48 10-10S17.52 2 12 2z"/>
+        </svg>
+        <span>WhatsApp</span>
+      </a>
+
+      <!-- Direct Connect CTA -->
+      <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-connect-tg">
+        <span>Connect Telegram</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+      </a>
+    </div>
+  </nav>
+
+  <!-- ============ HERO SECTION ============ -->
+  <main>
+    <div class="hero-container">
+      <!-- LEFT HERO COLUMN -->
+      <div class="hero-left">
+        <!-- Floating 3D Isometric Telegram Paper Plane -->
+        <div class="floating-plane-3d" aria-hidden="true">
+          <svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <g filter="url(#glow)">
+              <polygon points="105,15 15,55 50,70 65,105 80,80 105,15" fill="url(#planeGrad)" />
+              <polygon points="50,70 90,35 65,105" fill="#38bdf8" opacity="0.8" />
+              <polygon points="50,70 90,35 78,82" fill="#0284c7" opacity="0.6" />
+            </g>
+            <defs>
+              <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+                <feGaussianBlur stdDeviation="8" result="blur" />
+                <feComposite in="SourceGraphic" in2="blur" operator="over" />
+              </filter>
+              <linearGradient id="planeGrad" x1="0" y1="0" x2="105" y2="105" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#38bdf8" />
+                <stop offset="0.5" stop-color="#0284c7" />
+                <stop offset="1" stop-color="#1d4ed8" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+
+        <div class="hero-badge">
+          <div class="badge-dot"></div>
+          <span>Built for Students, Powered by AI</span>
+        </div>
+
+        <h1 class="hero-title">
+          Your Entire Class,<br />
+          <span class="gradient-blue-text">One AI Brain.</span>
+        </h1>
+
+        <p class="hero-desc">
+          The first AI agent that lives inside your Telegram group — capturing notes,
+          tracking deadlines, and answering questions from your class material.
+          Zero new apps. Zero friction. Just plug in and study smarter.
+        </p>
+
+        <div class="hero-btn-group">
+          <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-add-tg">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+            <span>Add to Telegram &rarr;</span>
+          </a>
+
+          <a href="#how-it-works" class="btn-learn-more">
+            <span>Learn More</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </a>
+        </div>
+
+        <!-- 4 Feature Pills -->
+        <div class="feature-pills-row">
+          <div class="pill-card">
+            <div class="pill-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+            </div>
+            <span>Instant Answers</span>
+          </div>
+
+          <div class="pill-card">
+            <div class="pill-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+            </div>
+            <span>Track Deadlines</span>
+          </div>
+
+          <div class="pill-card">
+            <div class="pill-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+              </svg>
+            </div>
+            <span>Study Together</span>
+          </div>
+
+          <div class="pill-card">
+            <div class="pill-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
+              </svg>
+            </div>
+            <span>Powered by AI</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT HERO COLUMN: TELEGRAM MOCKUP WINDOW -->
+      <div class="hero-right">
+        <div class="tg-window">
+          <!-- macOS Window Title Bar -->
+          <div class="tg-window-header">
+            <div class="window-dots">
+              <div class="dot dot-red"></div>
+              <div class="dot dot-yellow"></div>
+              <div class="dot dot-green"></div>
+            </div>
+            <div style="font-size: 0.75rem; color: #64748b; font-weight: 500;">telegram-desktop</div>
+            <div class="live-sim-badge">
+              <div class="live-red-dot"></div>
+              <span>LIVE DEMO</span>
+            </div>
+          </div>
+
+          <!-- Telegram Chat Header -->
+          <div class="tg-chat-bar">
+            <div class="tg-chat-user">
+              <div class="tg-back-btn">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <path d="M19 12H5M12 19l-7-7 7-7"/>
+                </svg>
+              </div>
+
+              <div class="tg-avatar-wrap">
+                <div class="tg-avatar">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                    <path d="M21 3L3 11L10 14L12.5 21L15.5 16L20 19L21 3Z" fill="white" />
+                  </svg>
+                </div>
+              </div>
+
+              <div class="tg-user-info">
+                <div class="tg-user-title">
+                  <span>ClassCopilot</span>
+                  <span class="verified-badge" title="Verified bot">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="#38bdf8">
+                      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15l-5-5 1.41-1.41L11 14.17l7.59-7.59L20 8l-9 9z"/>
+                    </svg>
+                  </span>
+                </div>
+                <div class="tg-user-subtitle" id="tg-status-text">bot</div>
+              </div>
+            </div>
+
+            <div class="tg-header-icons">
+              <button id="btn-replay-chat" title="Replay demo" style="background:none; border:none; color:#38bdf8; cursor:pointer; font-size:0.75rem; display:flex; align-items:center; gap:4px; font-weight:600;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <path d="M1 4v6h6M23 20v-6h-6"/>
+                  <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/>
+                </svg>
+                <span>Replay</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Telegram Chat Messages Body (Interactive Animated Simulation) -->
+          <div class="tg-messages-body" id="tg-chat-stream">
+            <!-- Message 1: User Question (appears at 0.8s) -->
+            <div class="msg-user-row tg-msg-anim" style="--delay: 0.8s">
+              <div class="msg-user-bubble">
+                Does anyone have notes on Binary Search Trees? 🥺
+                <div class="msg-meta">
+                  <span>9:41 PM</span>
+                  <span>✓✓</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Message 2: Bot AI Answer (appears at 2.4s) -->
+            <div class="msg-bot-row tg-msg-anim" style="--delay: 2.4s">
+              <div class="bot-avatar-circle">
+                <span>🤖</span>
+                <div class="online-indicator"></div>
+              </div>
+
+              <div class="msg-bot-bubble">
+                <div class="bot-bubble-author">ClassCopilot</div>
+                <div>Found 3 relevant notes on BST!</div>
+                <div style="margin-top: 4px;">Here's a summary:</div>
+
+                <div class="bot-notes-list">
+                  <div>📌 <strong>BST Properties:</strong> Left child &lt; parent &lt; right child</div>
+                  <div>⏱ <strong>Time Complexity:</strong> O(log n) avg, O(n) worst</div>
+                  <div>🔑 <strong>Key Operations:</strong> Insert, Delete, Search</div>
+                </div>
+
+                <div class="bot-source-footer">
+                  <span>Source: Lecture 7 Notes (uploaded by Arjun)</span>
+                  <span>9:41 PM</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Message 3: User Uploaded Note Attachment (appears at 4.6s) -->
+            <div class="msg-doc-row tg-msg-anim" style="--delay: 4.6s">
+              <div class="doc-bubble-card">
+                <div class="doc-left-info">
+                  <div class="doc-icon-sq">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                      <polyline points="14 2 14 8 20 8"></polyline>
+                      <line x1="16" y1="13" x2="8" y2="13"></line>
+                      <line x1="16" y1="17" x2="8" y2="17"></line>
+                    </svg>
+                  </div>
+                  <div class="doc-names">
+                    <span class="doc-author">Arjun</span>
+                    <span class="doc-title">DSA_Week7_Notes.pdf</span>
+                    <span class="doc-meta">342 KB</span>
+                  </div>
+                </div>
+
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span style="font-size: 0.72rem; color: #94a3b8;">9:42 PM</span>
+                  <div class="doc-download-btn" title="Download">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="7 10 12 15 17 10"></polyline>
+                      <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Message 4: Bot Note Capture Confirmation (appears at 5.8s) -->
+            <div class="msg-bot-row tg-msg-anim" style="--delay: 5.8s">
+              <div class="bot-avatar-circle">
+                <span>🤖</span>
+                <div class="online-indicator"></div>
+              </div>
+              <div class="msg-bot-bubble">
+                <div class="bot-bubble-author">ClassCopilot</div>
+                <div>✅ <strong>Note indexed!</strong> 14 pages extracted and embedded into Supabase vector database. Ready for search!</div>
+                <div class="bot-source-footer">
+                  <span>pgvector embedding complete</span>
+                  <span>9:42 PM</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Message 5: Deadline Notice from Student (appears at 7.6s) -->
+            <div class="msg-user-row tg-msg-anim" style="--delay: 7.6s">
+              <div class="msg-user-bubble" style="background: #1e3a8a;">
+                <div style="font-size: 0.75rem; color: #93c5fd; font-weight: 600; margin-bottom: 2px;">Sneha</div>
+                Reminder guys: Operating Systems assignment deadline is this Friday 11:59 PM!
+                <div class="msg-meta">
+                  <span>9:43 PM</span>
+                  <span>✓✓</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Message 6: Bot Auto-Scheduled Reminder (appears at 9.0s) -->
+            <div class="msg-bot-row tg-msg-anim" style="--delay: 9.0s">
+              <div class="bot-avatar-circle">
+                <span>🤖</span>
+                <div class="online-indicator"></div>
+              </div>
+              <div class="msg-bot-bubble">
+                <div class="bot-bubble-author">ClassCopilot</div>
+                <div>⏰ <strong>Deadline tracked!</strong> Scheduled automated reminder for <strong>Thursday at 6:00 PM</strong> (24 hours in advance).</div>
+                <div class="bot-source-footer">
+                  <span>node-schedule cron active</span>
+                  <span>9:43 PM</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Telegram Input Bar -->
+          <div class="tg-input-bar">
+            <div class="tg-icon-btn">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                <line x1="15" y1="9" x2="15.01" y2="9"></line>
+              </svg>
+            </div>
+
+            <input type="text" class="tg-input-field" placeholder="Type a message..." aria-label="Telegram message input" />
+
+            <div class="tg-icon-btn">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+              </svg>
+            </div>
+
+            <div class="tg-send-circle">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path d="M22 2L11 13" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <polygon points="22 2 15 22 11 13 2 9 22 2" fill="white"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ FEATURES SECTION ============ -->
+    <section class="section-container" id="features">
+      <div class="section-header">
+        <div class="section-badge">Supercharged for Telegram</div>
+        <h2 class="section-title">Everything Your Class Needs, Handled.</h2>
+        <p class="section-subtitle">
+          No extra websites to sign in to. Just add the Telegram bot to your group and watch your classmates collaborate with zero friction.
+        </p>
+      </div>
+
+      <div class="features-grid">
+        <div class="feature-card">
+          <div class="feature-icon-circle">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
+          </div>
+          <h3 class="feature-card-title">Autonomous Note Ingestion</h3>
+          <p class="feature-card-desc">
+            Whenever anyone uploads PDFs, documents, or lecture slides into the Telegram group, ClassCopilot parses them and embeds them into Supabase pgvector automatically.
+          </p>
+        </div>
+
+        <div class="feature-card">
+          <div class="feature-icon-circle">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+          </div>
+          <h3 class="feature-card-title">Smart Deadline Reminders</h3>
+          <p class="feature-card-desc">
+            "Assignment due next Monday at 5 PM" — the AI detects the date, saves it to your calendar, and schedules automated reminder pings 24 hours prior.
+          </p>
+        </div>
+
+        <div class="feature-card">
+          <div class="feature-icon-circle">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+            </svg>
+          </div>
+          <h3 class="feature-card-title">PYQ Exam Predictor</h3>
+          <p class="feature-card-desc">
+            Feed in previous years' question papers. Type <code>/predict</code> and Groq 120B synthesizes recurring high-probability questions and core topics for your next exam.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HOW IT WORKS ============ -->
+    <section class="section-container" id="how-it-works">
+      <div class="section-header">
+        <div class="section-badge">Fast 3-Step Setup</div>
+        <h2 class="section-title">Plug In In Under 30 Seconds.</h2>
+        <p class="section-subtitle">
+          Unlike WhatsApp which requires QR pairing, Telegram bots connect instantly with zero login friction.
+        </p>
+      </div>
+
+      <div class="features-grid">
+        <div class="feature-card">
+          <div style="font-size: 2rem; font-weight: 800; color: #38bdf8; margin-bottom: 12px;">01</div>
+          <h3 class="feature-card-title">Add Bot to Your Group</h3>
+          <p class="feature-card-desc">
+            Search for your bot in Telegram or tap "Add to Telegram" to invite it directly into your college or subject chat.
+          </p>
+        </div>
+
+        <div class="feature-card">
+          <div style="font-size: 2rem; font-weight: 800; color: #38bdf8; margin-bottom: 12px;">02</div>
+          <h3 class="feature-card-title">Make Bot an Admin</h3>
+          <p class="feature-card-desc">
+            Grant permission so the bot can read study messages, download PDFs, and broadcast reminders when due dates approach.
+          </p>
+        </div>
+
+        <div class="feature-card">
+          <div style="font-size: 2rem; font-weight: 800; color: #38bdf8; margin-bottom: 12px;">03</div>
+          <h3 class="feature-card-title">Ask Questions & Share</h3>
+          <p class="feature-card-desc">
+            Upload any class notes or ask questions. ClassCopilot replies with accurate citations and answers within seconds!
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ CTA / FOOTER ============ -->
+    <section class="section-container" style="text-align: center; padding-bottom: 120px;">
+      <div style="background: linear-gradient(135deg, rgba(14, 165, 233, 0.15) 0%, rgba(37, 99, 235, 0.1) 100%); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 28px; padding: 60px 30px; max-width: 900px; margin: 0 auto;">
+        <h2 style="font-size: 2.6rem; font-weight: 800; margin-bottom: 16px; font-family: var(--font-display);">
+          Ready to Power Your Telegram Group?
+        </h2>
+        <p style="color: var(--text-muted); font-size: 1.15rem; max-width: 600px; margin: 0 auto 32px auto;">
+          Join students everywhere studying smarter with automated notes, instant AI tutoring, and zero hassle.
+        </p>
+        <div style="display: flex; justify-content: center; gap: 16px; flex-wrap: wrap;">
+          <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-add-tg" style="font-size: 1.1rem; padding: 16px 36px;">
+            <span>Add ClassCopilot to Telegram ✈️</span>
+          </a>
+          <a href="/whatsapp" class="btn-learn-more" style="font-size: 1.1rem; padding: 16px 32px; border-color: rgba(37, 211, 102, 0.4); color: #25D366;">
+            <span>Check WhatsApp Copilot 💬</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ THREE.JS 3D CANVAS SCRIPT ============ -->
+  <script>
+    (function initTelegramThreeBg() {
+      const canvas = document.getElementById('tg-canvas');
+      if (!canvas || typeof THREE === 'undefined') return;
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      camera.position.z = 28;
+
+      // Particle Field in Telegram Cyan/Blue
+      const particleCount = 500;
+      const geometry = new THREE.BufferGeometry();
+      const positions = new Float32Array(particleCount * 3);
+      const colors = new Float32Array(particleCount * 3);
+
+      const color1 = new THREE.Color(0x38bdf8); // Sky blue
+      const color2 = new THREE.Color(0x0284c7); // Deep cyan
+      const color3 = new THREE.Color(0x2563eb); // Telegram royal blue
+
+      for (let i = 0; i < particleCount; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * 75;
+        positions[i * 3 + 1] = (Math.random() - 0.5) * 75;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 75;
+
+        const c = [color1, color2, color3][Math.floor(Math.random() * 3)];
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const material = new THREE.PointsMaterial({
+        size: 0.18,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending
+      });
+
+      const particleSystem = new THREE.Points(geometry, material);
+      scene.add(particleSystem);
+
+      // Glowing Cyan Ring
+      const torusGeo = new THREE.TorusGeometry(10, 0.25, 16, 100);
+      const torusMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.1
+      });
+      const torus = new THREE.Mesh(torusGeo, torusMat);
+      torus.position.set(-15, 6, -10);
+      scene.add(torus);
+
+      let mouseX = 0, mouseY = 0;
+      window.addEventListener('mousemove', (e) => {
+        mouseX = (e.clientX - window.innerWidth / 2) * 0.0008;
+        mouseY = (e.clientY - window.innerHeight / 2) * 0.0008;
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      function animate() {
+        requestAnimationFrame(animate);
+        particleSystem.rotation.y += 0.001;
+        particleSystem.rotation.x += 0.0005;
+        torus.rotation.x += 0.003;
+        torus.rotation.y += 0.004;
+
+        camera.position.x += (mouseX * 15 - camera.position.x) * 0.05;
+        camera.position.y += (-mouseY * 15 - camera.position.y) * 0.05;
+
+        renderer.render(scene, camera);
+      }
+      animate();
+    })();
+  </script>
+
+  <!-- ============ LIVE CHAT VIDEO-LIKE ANIMATION LOOP ============ -->
+  <script>
+    (function initTelegramChatVideoLoop() {
+      const chat = document.getElementById('tg-chat-stream');
+      const statusText = document.getElementById('tg-status-text');
+      const replayBtn = document.getElementById('btn-replay-chat');
+      if (!chat) return;
+
+      const msgs = chat.querySelectorAll('.tg-msg-anim');
+
+      function replayChat() {
+        // Reset scroll position to top
+        chat.scrollTop = 0;
+
+        // Reset message animations
+        msgs.forEach(m => {
+          m.style.animation = 'none';
+          m.offsetHeight; // trigger reflow
+          m.style.animation = '';
+        });
+
+        // Reset header status text
+        if (statusText) statusText.innerHTML = 'bot';
+
+        // 1. First user message appears (~0.8s) -> auto scroll slightly
+        setTimeout(() => {
+          chat.scrollTo({ top: chat.scrollHeight * 0.25, behavior: 'smooth' });
+        }, 900);
+
+        // 2. ClassCopilot typing indicator in header (~1.4s)
+        setTimeout(() => {
+          if (statusText) statusText.innerHTML = '<span style="color:#38bdf8; font-weight:600;">ClassCopilot is typing...</span>';
+        }, 1400);
+
+        // 3. ClassCopilot answers with BST notes (~2.4s)
+        setTimeout(() => {
+          if (statusText) statusText.innerHTML = 'bot';
+          chat.scrollTo({ top: chat.scrollHeight * 0.55, behavior: 'smooth' });
+        }, 2500);
+
+        // 4. Arjun shares PDF document (~4.6s)
+        setTimeout(() => {
+          chat.scrollTo({ top: chat.scrollHeight * 0.75, behavior: 'smooth' });
+        }, 4700);
+
+        // 5. Bot confirms document ingestion (~5.8s)
+        setTimeout(() => {
+          if (statusText) statusText.innerHTML = '<span style="color:#38bdf8; font-weight:600;">ClassCopilot is typing...</span>';
+        }, 5100);
+
+        setTimeout(() => {
+          if (statusText) statusText.innerHTML = 'bot';
+          chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' });
+        }, 6000);
+
+        // 6. Sneha posts deadline notice (~7.6s)
+        setTimeout(() => {
+          chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' });
+        }, 7800);
+
+        // 7. Bot schedules deadline reminder (~9.0s)
+        setTimeout(() => {
+          if (statusText) statusText.innerHTML = '<span style="color:#38bdf8; font-weight:600;">ClassCopilot is typing...</span>';
+        }, 8300);
+
+        setTimeout(() => {
+          if (statusText) statusText.innerHTML = 'bot';
+          chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' });
+        }, 9200);
+      }
+
+      // Initial start
+      replayChat();
+
+      // Continuous loop every 12.5 seconds (video playback effect)
+      let chatInterval = setInterval(replayChat, 12500);
+
+      if (replayBtn) {
+        replayBtn.addEventListener('click', () => {
+          clearInterval(chatInterval);
+          replayChat();
+          chatInterval = setInterval(replayChat, 12500);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
