@@ -2,6 +2,7 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env'), quiet: true });
 const { Bot } = require('grammy');
 const http = require('http');
+const https = require('https');
 const supabase = require('../supabaseClient');
 const { classifyMessage } = require('./classifier');
 const { handleNote } = require('./handlers/noteHandler');
@@ -18,7 +19,23 @@ if (!process.env.TELEGRAM_BOT_TOKEN) {
   process.exit(1);
 }
 
-const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN);
+// Enable Happy Eyeballs (IPv4 + IPv6 fallback) with keep-alive so macOS/Node
+// doesn't stall on a single unreachable Telegram IP during startup or polling.
+const telegramHttpsAgent = new https.Agent({
+  keepAlive: true,
+  autoSelectFamily: true,
+  autoSelectFamilyAttemptTimeout: 1000,
+  timeout: 15000,
+});
+
+const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN, {
+  client: {
+    baseFetchConfig: {
+      agent: telegramHttpsAgent,
+      compress: true,
+    },
+  },
+});
 
 // Enforce Group-Only Execution
 bot.use(async (ctx, next) => {
@@ -119,10 +136,16 @@ bot.command('summarize', async (ctx) => {
   await handleSummary(bot, ctx, target);
 });
 
-// Command: /cag (Cache-Augmented Generation status & manual re-warm)
+// Command: /cag (Ask with CAG, view cache status, or force refresh)
 bot.command('cag', async (ctx) => {
   const chatId = String(ctx.chat.id);
-  const arg = (ctx.match || '').trim().toLowerCase();
+  const rawArg = (ctx.match || '').trim();
+  const arg = rawArg.toLowerCase();
+
+  // If the user passed a question (e.g. "/cag what is fluke?"), answer it via CAG directly
+  if (rawArg && arg !== 'refresh' && arg !== 'warm' && arg !== 'status') {
+    return handleQuestion(bot, ctx, rawArg, chatId);
+  }
 
   if (arg === 'refresh' || arg === 'warm') {
     await ctx.reply('🔄 Rebuilding & warming Telegram CAG cache...', {
@@ -140,7 +163,7 @@ bot.command('cag', async (ctx) => {
     `• Ollama Context: *${stats.numCtx}*\n` +
     `• KV Prefix Warmed: *${stats.kvWarmed ? `Yes (${stats.warmMs}ms)` : 'Not yet'}*\n` +
     `• Hits / Misses / Invalidations: *${stats.metrics.hits}* / *${stats.metrics.misses}* / *${stats.metrics.invalidations}*\n\n` +
-    `_Run \`/cag refresh\` to force rebuild & re-warm._`;
+    `_Ask with \`/cag <question>\` or run \`/cag refresh\` to re-warm._`;
 
   await safeReplyMarkdown(ctx, msgText, {
     reply_to_message_id: ctx.message?.message_id,
@@ -213,43 +236,112 @@ bot.catch((err) => {
 // Health Check Server & Bot Initialization
 const PORT = process.env.TELEGRAM_PORT || process.env.PORT || 10001;
 let ctxMeUsername = 'ClassCopilotBot';
+let isTelegramConnected = false;
+let deadlinesRehydrated = false;
+let cagWarmupStarted = false;
+
+function isTransientNetworkError(err) {
+  if (!err) return false;
+  const code = err.code || err.error?.code || err.cause?.code || '';
+  const name = err.name || err.error?.name || '';
+  const msg = String(err.message || '');
+  return (
+    ['ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED', 'UND_ERR_CONNECT_TIMEOUT'].includes(code) ||
+    ['AbortError', 'TimeoutError', 'FetchError'].includes(name) ||
+    /ETIMEDOUT|ECONNRESET|EHOSTUNREACH|ENETUNREACH|network request.*failed|timed?\s*out/i.test(msg)
+  );
+}
+
+let commandsRegistered = false;
+
+const TELEGRAM_COMMANDS = [
+  { command: 'cag', description: 'Ask via CAG (/cag <question>) or view cache status' },
+  { command: 'notes', description: 'List saved subjects and notes in this group' },
+  { command: 'deadlines', description: 'Show upcoming class deadlines' },
+  { command: 'predict', description: 'Predict important exam topics from PYQs' },
+  { command: 'summarize', description: 'Reply to a message to summarize key points' },
+  { command: 'dashboard', description: 'Open Class Copilot web dashboard' },
+];
+
+async function registerTelegramCommands() {
+  if (commandsRegistered) return;
+  try {
+    await bot.api.setMyCommands(TELEGRAM_COMMANDS);
+    await bot.api.setMyCommands(TELEGRAM_COMMANDS, { scope: { type: 'all_group_chats' } });
+    commandsRegistered = true;
+    console.log('✅ [Telegram] Registered slash commands (/cag, /notes, /deadlines, /predict, /summarize, /dashboard)');
+  } catch (err) {
+    console.warn('⚠️ [Telegram] Could not register slash commands:', err.message);
+  }
+}
+
+function triggerInitialCagWarmup() {
+  if (cagWarmupStarted) return;
+  cagWarmupStarted = true;
+  warmAllTelegramCaches().then((warmedCount) => {
+    if (!warmedCount) warmUpOllama();
+  });
+}
+
+async function connectAndStartTelegram(attempt = 1) {
+  try {
+    const me = await bot.api.getMe(AbortSignal.timeout(15000));
+    ctxMeUsername = me.username;
+    isTelegramConnected = true;
+    console.log(`🤖 Logged in as @${me.username} (${me.first_name})`);
+
+    await registerTelegramCommands();
+
+    if (!deadlinesRehydrated) {
+      deadlinesRehydrated = true;
+      await loadAndScheduleExistingDeadlines(bot);
+    }
+
+    bot.start({
+      onStart: () => {
+        console.log("🚀 Class Copilot Telegram Bot is live and polling!");
+        triggerInitialCagWarmup();
+      },
+    }).catch((err) => {
+      isTelegramConnected = false;
+      if (err?.error_code === 409) {
+        console.error("❌ [Telegram] 409 Conflict — another Telegram bot instance is already polling with this TELEGRAM_BOT_TOKEN!");
+      } else if (isTransientNetworkError(err)) {
+        console.warn(`⚠️ [Telegram] Polling dropped (${err.message}). Reconnecting in 5s...`);
+        setTimeout(() => connectAndStartTelegram(1), 5000);
+      } else {
+        console.error("❌ [Telegram] Polling error:", err);
+      }
+    });
+  } catch (err) {
+    isTelegramConnected = false;
+    if (isTransientNetworkError(err)) {
+      const delayMs = Math.min(30000, 3000 * attempt);
+      console.warn(
+        `⚠️ [Telegram] getMe attempt #${attempt} failed (${err.error?.code || err.message}). Retrying in ${Math.round(delayMs / 1000)}s...`
+      );
+      setTimeout(() => connectAndStartTelegram(attempt + 1), delayMs);
+    } else {
+      console.error("❌ Failed to start Telegram Bot:", err);
+    }
+  }
+}
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health' || req.url === '/') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ status: 'healthy', platform: 'telegram', bot: ctxMeUsername }));
+    res.end(JSON.stringify({
+      status: isTelegramConnected ? 'healthy' : 'connecting',
+      platform: 'telegram',
+      bot: ctxMeUsername,
+    }));
   } else {
     res.writeHead(404);
     res.end();
   }
 });
 
-server.listen(PORT, async () => {
+server.listen(PORT, () => {
   console.log(`[system] Health check server listening on port ${PORT}`);
-  try {
-    const me = await bot.api.getMe();
-    ctxMeUsername = me.username;
-    console.log(`🤖 Logged in as @${me.username} (${me.first_name})`);
-    
-    // Rehydrate unexpired deadlines from Supabase
-    await loadAndScheduleExistingDeadlines(bot);
-
-    // Start long-polling
-    bot.start({
-      onStart: () => {
-        console.log("🚀 Class Copilot Telegram Bot is live and polling!");
-        warmAllTelegramCaches().then((warmedCount) => {
-          if (!warmedCount) warmUpOllama();
-        });
-      },
-    }).catch((err) => {
-      if (err?.error_code === 409) {
-        console.error("❌ [Telegram] 409 Conflict — another Telegram bot instance is already polling with this TELEGRAM_BOT_TOKEN!");
-      } else {
-        console.error("❌ [Telegram] Polling error:", err);
-      }
-    });
-  } catch (err) {
-    console.error("❌ Failed to start Telegram Bot:", err);
-  }
+  connectAndStartTelegram(1);
 });
