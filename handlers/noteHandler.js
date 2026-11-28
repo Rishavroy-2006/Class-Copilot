@@ -187,7 +187,7 @@ async function handleNote(msg, text, chatId, sock) {
 
     if (isPyq) {
       console.log(`[noteHandler] Auto-detected PYQ for ${subject}! Handing off to pyqHandler...`);
-      await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nI auto-detected that this document is actually a Past Year Question paper for *${subject}*!\nMoving it to the PYQ Agent...` }, { quoted: msg });
+      await sock.sendMessage(chatId, { text: `Looks like this is a past paper for *${subject}*, saving it with the PYQs 👍` }, { quoted: msg });
       
       const { processPyqText } = require('./pyqHandler');
       await processPyqText(sock, chatId, subject, year, contentToSave);

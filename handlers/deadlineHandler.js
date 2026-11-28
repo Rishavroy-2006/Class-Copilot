@@ -38,7 +38,7 @@ function scheduleReminder(sock, chatId, dueDateStr, description, deadlineId) {
   if (reminderTime > new Date()) {
     schedule.scheduleJob(reminderTime, async () => {
       try {
-        await sock.sendMessage(chatId, { text: `🤖 *Class Copilot Reminder*\n\n⏰ ${description} is due in 24 hours!` });
+        await sock.sendMessage(chatId, { text: `Heads up, *${description}* is due in 24 hours ⏰` });
         if (deadlineId) {
           await supabase.from('deadlines').update({ reminder_sent: true }).eq('id', deadlineId);
         }
@@ -51,7 +51,7 @@ function scheduleReminder(sock, chatId, dueDateStr, description, deadlineId) {
     console.log(`[deadlineHandler] Reminder time already passed, firing immediately for: ${description}`);
     try {
       // Fire it instantly since we are within the 24-hour window before the due date
-      sock.sendMessage(chatId, { text: `🤖 *Class Copilot Reminder*\n\n⏰ Reminder: ${description} is coming up soon!` }).then(async () => {
+      sock.sendMessage(chatId, { text: `Quick reminder — *${description}* is coming up soon ⏰` }).then(async () => {
         if (deadlineId) {
           await supabase.from('deadlines').update({ reminder_sent: true }).eq('id', deadlineId);
         }

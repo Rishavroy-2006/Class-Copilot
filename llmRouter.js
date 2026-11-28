@@ -159,8 +159,8 @@ async function callGroq120B(prompt) {
   const completion = await groq.chat.completions.create({
     model: 'openai/gpt-oss-120b',
     messages: [{ role: 'user', content: prompt }],
-    temperature: 0.1,
-    max_tokens: 400
+    temperature: 0.3,
+    max_tokens: 800
   });
   return completion.choices[0]?.message?.content;
 }
@@ -220,12 +220,13 @@ async function generatePredictionJson(prompt, contextLength = 0) {
  * Summarize raw text into bullet points
  */
 async function generateSummary(text) {
-  const prompt = `You are a helpful academic assistant. Please summarize the following text into concise, well-structured bullet points. Extract only the most important information and key takeaways.
-  
-Text to summarize:
+  const prompt = `Summarize this message into short, casual WhatsApp bullet points like a classmate giving the TL;DR.
+Use "-" for bullets and single *asterisks* only if emphasizing something (never **double asterisks**). Keep only key points.
+
+Text:
 ${text}
 
-Reply ONLY with the bullet points.`;
+Reply ONLY with the bullet points:`;
 
   if (groq) {
     try {

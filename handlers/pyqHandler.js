@@ -27,7 +27,7 @@ async function handlePyq(sock, msg, text, chatId) {
   // SCENARIO 1: Uploading a PYQ document explicitly
   if (docMessage) {
     if (docMessage.mimetype !== 'application/pdf') {
-      await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nI only support PDF files for Past Year Questions (PYQ) right now.` }, { quoted: msg });
+      await sock.sendMessage(chatId, { text: `Send past papers as a PDF — only PDFs work for PYQs right now.` }, { quoted: msg });
       return;
     }
 
@@ -46,7 +46,7 @@ Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
     const subject = subjectInfo.subject || 'Unknown';
     const year = subjectInfo.year || 'unknown';
 
-    await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nDownloading and parsing past paper for *${subject}*...` }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: `Checking that *${subject}* paper...` }, { quoted: msg });
 
   // 2. Download and parse PDF
   let rawText = '';
@@ -62,7 +62,7 @@ Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
     rawText = cleanText.trim();
   } catch (err) {
     console.error('[pyqHandler] Failed to parse PDF:', err);
-    await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nFailed to extract text from the provided PDF.` }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: `Couldn't read text from that PDF — might be a scanned image.` }, { quoted: msg });
     return;
   }
 
@@ -83,7 +83,7 @@ Return JSON in format: {"subject": "Subject Name"}`;
   } catch(e) {}
 
   if (subject === 'Unknown') {
-    await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nPlease specify which subject you want me to predict questions for. (e.g. "@Copilot predict for Data Structures")` }, { quoted: msg });
+    await sock.sendMessage(chatId, { text: `Which subject? Try something like "predict Data Structures"` }, { quoted: msg });
     return;
   }
 
@@ -98,7 +98,7 @@ async function processPyqText(sock, chatId, subject, year, rawText) {
 
   if (insertErr) {
     console.error('[pyqHandler] Failed to save paper:', insertErr);
-    await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nDatabase error while saving the paper.` });
+    await sock.sendMessage(chatId, { text: `Couldn't save that paper right now, try again in a bit.` });
     return;
   }
 
@@ -111,7 +111,7 @@ async function processPyqText(sock, chatId, subject, year, rawText) {
 
   const count = allPapers ? allPapers.length : 1;
 
-  await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\n✅ Past paper for *${subject}* saved.\n(Total stored: ${count} papers)\n\nYou can tag me and say *"predict ${subject}"* anytime to generate a topic analysis!` });
+  await sock.sendMessage(chatId, { text: `Saved the *${subject}* paper (${count} total). Say *"predict ${subject}"* whenever you want the important topics.` });
 }
 
 async function runPredictionForSubject(sock, chatId, subject) {
@@ -123,17 +123,17 @@ async function runPredictionForSubject(sock, chatId, subject) {
     .ilike('subject', subject);
 
   if (fetchErr || !allPapers || allPapers.length === 0) {
-    await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nI don't have any past papers saved for *${subject}* yet.` });
+    await sock.sendMessage(chatId, { text: `No past papers saved for *${subject}* yet.` });
     return;
   }
 
   if (allPapers.length < 2) {
-    await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nI only have ${allPapers.length} past paper for *${subject}*.\nI need at least 2 papers to find patterns. Please upload more past papers for this subject first.` });
+    await sock.sendMessage(chatId, { text: `Only have 1 paper for *${subject}* so far — need at least 2 to spot repeat topics.` });
     return;
   }
 
   // 5. Concatenate texts and trigger prediction
-  await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nRunning analysis on ${allPapers.length} past papers for *${subject}* to predict high-probability topics...` });
+  await sock.sendMessage(chatId, { text: `Checking the ${allPapers.length} *${subject}* papers for repeat topics...` });
   
   const concatenatedText = allPapers.map(p => `---PAPER (${p.year})---\n${p.raw_text}`).join('\n\n');
   const contextLength = concatenatedText.length;
@@ -172,27 +172,26 @@ Return a valid JSON object in the following format exactly:
     }]);
 
     // 7. Format reply
-    let replyText = `🤖 *Class Copilot AI: Predictor*\n\nBased on ${allPapers.length} past papers for *${subject}*, here are the high-probability topics to study:\n\n`;
+    let replyText = `From the ${allPapers.length} *${subject}* papers, these topics come up most often:\n\n`;
     
     if (predictionObj.high_probability_topics && predictionObj.high_probability_topics.length > 0) {
       predictionObj.high_probability_topics.slice(0, 5).forEach((t, i) => {
-        replyText += `*${i+1}. ${t.topic}*\n`;
-        replyText += `🔥 Confidence: ${t.confidence} (Appeared ${t.appears_in_papers}x)\n`;
-        replyText += `💡 Example: _${t.example_question}_\n\n`;
+        replyText += `${i+1}. *${t.topic}* (${t.confidence}, ${t.appears_in_papers}x)\n`;
+        replyText += `- e.g. _${t.example_question}_\n\n`;
       });
     } else {
-      replyText += `No clear recurring topics found.\n\n`;
+      replyText += `Didn't spot clear repeat topics across these.\n\n`;
     }
 
     if (predictionObj.notes) {
-      replyText += `📝 *Advice:* ${predictionObj.notes}`;
+      replyText += `*Tip:* ${predictionObj.notes}`;
     }
 
-    await sock.sendMessage(chatId, { text: replyText });
+    await sock.sendMessage(chatId, { text: replyText.trim() });
 
   } catch (err) {
     console.error('[pyqHandler] LLM Prediction failed:', err);
-    await sock.sendMessage(chatId, { text: `🤖 *Class Copilot AI*\n\nSorry, the AI prediction engine timed out or failed while analyzing these papers.` });
+    await sock.sendMessage(chatId, { text: `Couldn't finish checking those papers right now, try again in a bit.` });
   }
 }
 
