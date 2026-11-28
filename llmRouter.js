@@ -8,33 +8,52 @@ const ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.replace(/\/+$/, '');
 const ollamaModel = process.env.OLLAMA_MODEL || 'qwen2.5:14b';
 const ollamaEmbedModel = process.env.OLLAMA_EMBED_MODEL || 'nomic-embed-text';
 const ollamaDefaultNumCtx = parseInt(process.env.OLLAMA_NUM_CTX || '16384', 10) || 16384;
-const ollamaKeepAlive = process.env.OLLAMA_KEEP_ALIVE || '15m';
+const ollamaKeepAlive = process.env.OLLAMA_KEEP_ALIVE || '30m';
 
 const groq = groqApiKey ? new Groq({ apiKey: groqApiKey }) : null;
 const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 
+async function warmUpOllama() {
+  if (!ollamaBaseUrl) return;
+  try {
+    const t0 = Date.now();
+    await callOllama('Reply with OK', { maxTokens: 3, temperature: 0, timeoutMs: 45000 });
+    console.log(`[llmRouter] Warmed up local Ollama (${ollamaModel}) in ${Date.now() - t0}ms`);
+  } catch (err) {
+    console.warn(`[llmRouter] Ollama warm-up skipped: ${err.message}`);
+  }
+}
+
 async function callOllama(
   prompt,
-  { expectJson = false, maxTokens = 900, temperature = 0.1, topP = 0.9, timeoutMs = 60000 } = {}
+  { systemPrompt = '', expectJson = false, maxTokens = 900, temperature = 0.1, topP = 0.9, timeoutMs = 60000 } = {}
 ) {
   if (!ollamaBaseUrl) throw new Error('Ollama is not configured');
 
+  const combinedLen = (systemPrompt?.length || 0) + prompt.length;
   // Keep num_ctx stable at ollamaDefaultNumCtx (16384) to avoid KV-cache reallocation;
   // only scale up (using conservative 1.5 chars/token for CSV/numeric data) if needed.
-  const estimatedTokens = Math.ceil(prompt.length / 1.5) + maxTokens + 512;
+  const estimatedTokens = Math.ceil(combinedLen / 1.5) + maxTokens + 512;
   const numCtx = Math.min(32768, Math.max(ollamaDefaultNumCtx, estimatedTokens));
+
+  const messages = [];
+  if (systemPrompt) {
+    messages.push({ role: 'system', content: systemPrompt });
+  }
+  messages.push({ role: 'user', content: prompt });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const t0 = Date.now();
     const res = await fetch(`${ollamaBaseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
         model: ollamaModel,
-        messages: [{ role: 'user', content: prompt }],
+        messages,
         stream: false,
         keep_alive: ollamaKeepAlive,
         ...(expectJson ? { format: 'json' } : {}),
@@ -57,6 +76,7 @@ async function callOllama(
     const data = await res.json();
     const content = data?.message?.content?.trim();
     if (!content) throw new Error('Empty response from Ollama');
+    console.log(`[llmRouter] Ollama ${ollamaModel} completed in ${Date.now() - t0}ms (ctx=${numCtx})`);
     return content;
   } finally {
     clearTimeout(timer);
@@ -169,30 +189,35 @@ function parseJsonSafe(raw) {
 async function generateShortClassification(prompt) {
   if (ollamaBaseUrl) {
     try {
-      return await callOllama(prompt, { maxTokens: 12, temperature: 0, timeoutMs: 15000 });
+      return await callOllama(prompt, { maxTokens: 12, temperature: 0, timeoutMs: 30000 });
     } catch (err) {
       console.warn('[llmRouter] Ollama classification failed, falling back to cloud:', err.message);
+    }
+  }
+
+  if (ai) {
+    try {
+      const response = await callGemini(prompt, { temperature: 0, maxOutputTokens: 10 });
+      const raw = response.text?.trim();
+      if (raw) return raw;
+    } catch (err) {
+      console.warn('[llmRouter] Gemini classification failed, trying Groq...', err.message);
     }
   }
 
   if (groq) {
     try {
       const completion = await groq.chat.completions.create({
-        model: 'openai/gpt-oss-20b',
+        model: 'openai/gpt-oss-120b',
         messages: [{ role: 'user', content: prompt }],
         temperature: 0,
-        max_tokens: 20,
+        max_tokens: 100,
       });
       const raw = completion.choices[0]?.message?.content?.trim();
       if (raw) return raw;
     } catch (err) {
-      console.warn('[llmRouter] Groq gpt-oss-20b classification failed, trying Gemini...', err.message);
+      console.warn('[llmRouter] Groq gpt-oss-120b classification failed:', err.message);
     }
-  }
-
-  if (ai) {
-    const response = await callGemini(prompt, { temperature: 0, maxOutputTokens: 10 });
-    return response.text;
   }
 
   throw new Error('No LLM provider available for classification.');
@@ -247,14 +272,15 @@ async function fastExtractJson(prompt) {
 /**
  * RAG Question Answering
  * Priority Logic:
- * - If OLLAMA_BASE_URL is configured -> local Ollama first
- * - Cloud fallback: Gemini first -> Groq gpt-oss-20b -> Groq gpt-oss-120b
+ * - If OLLAMA_BASE_URL is configured -> local Ollama first (with system/user role separation)
+ * - Cloud fallback: Gemini first -> Groq gpt-oss-120b
  */
-async function generateAnswer(prompt, contextLength = 0) {
+async function generateAnswer(prompt, contextLength = 0, systemPrompt = '') {
   if (ollamaBaseUrl) {
     console.log(`[llmRouter] Routing to local Ollama (${ollamaModel}, Context Length: ${contextLength})`);
     try {
       const text = await callOllama(prompt, {
+        systemPrompt,
         maxTokens: 900,
         temperature: 0,
         topP: 1,
@@ -269,7 +295,8 @@ async function generateAnswer(prompt, contextLength = 0) {
   if (ai) {
     console.log(`[llmRouter] Routing to Gemini for RAG answer (Context Length: ${contextLength})`);
     try {
-      const response = await callGemini(prompt);
+      const geminiConfig = systemPrompt ? { systemInstruction: systemPrompt } : {};
+      const response = await callGemini(prompt, geminiConfig);
       const text = response.text?.trim();
       if (text) return text;
       console.warn('[llmRouter] Gemini returned empty text, falling back to Groq...');
@@ -279,26 +306,20 @@ async function generateAnswer(prompt, contextLength = 0) {
   }
 
   if (groq) {
-    console.log(`[llmRouter] Fallback to Groq gpt-oss-20b (Context Length: ${contextLength})`);
     try {
+      console.log('[llmRouter] Fallback to Groq gpt-oss-120b');
+      const messages = systemPrompt
+        ? [{ role: 'system', content: systemPrompt }, { role: 'user', content: prompt }]
+        : [{ role: 'user', content: prompt }];
       const completion = await groq.chat.completions.create({
-        model: 'openai/gpt-oss-20b',
-        messages: [{ role: 'user', content: prompt }],
+        model: 'openai/gpt-oss-120b',
+        messages,
         temperature: 0.3,
         max_tokens: 800,
       });
-      const text = completion.choices[0]?.message?.content?.trim();
-      if (text) return text;
-      console.warn('[llmRouter] gpt-oss-20b returned empty, trying 120B last resort...');
+      return completion.choices[0]?.message?.content;
     } catch (err) {
-      console.warn('[llmRouter] gpt-oss-20b failed, trying 120B last resort...', err.message);
-    }
-
-    try {
-      console.log('[llmRouter] Last resort: Groq gpt-oss-120b');
-      return await callGroq120B(prompt);
-    } catch (err) {
-      console.error('[llmRouter] All Groq models failed:', err.message);
+      console.error('[llmRouter] Groq gpt-oss-120b failed:', err.message);
     }
   }
 
@@ -447,15 +468,9 @@ Reply ONLY with the bullet points:`;
 
   if (groq) {
     try {
-      const completion = await groq.chat.completions.create({
-        model: 'openai/gpt-oss-20b',
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.3,
-        max_tokens: 500,
-      });
-      return completion.choices[0]?.message?.content?.trim() || null;
+      return await callGroq120B(prompt);
     } catch (err) {
-      console.error('[llmRouter] Groq gpt-oss-20b summary failed:', err.message);
+      console.error('[llmRouter] Groq gpt-oss-120b summary failed:', err.message);
     }
   }
 
@@ -469,5 +484,6 @@ module.exports = {
   generateShortClassification,
   embedText,
   generateSummary,
-  generatePredictionJson
+  generatePredictionJson,
+  warmUpOllama
 };

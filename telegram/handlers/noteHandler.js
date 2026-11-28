@@ -6,26 +6,9 @@ const axios = require('axios');
 const supabase = require('../../supabaseClient');
 const { fastExtractJson, embedText } = require('../../llmRouter');
 const { safeReplyMarkdown } = require('../safeReply');
+const { renderPdfPage, cleanExtractedText } = require('../../textCleaner');
 
 const JACCARD_THRESHOLD = 0.85; // notes with >85% word overlap are considered duplicates
-
-async function customPageRender(pageData) {
-  const render_options = {
-    normalizeWhitespace: false,
-    disableCombineTextItems: false
-  };
-  const textContent = await pageData.getTextContent(render_options);
-  let lastY, text = '';
-  for (const item of textContent.items) {
-    if (lastY == item.transform[5] || !lastY) {
-      text += item.str + ' ';
-    } else {
-      text += '\n' + item.str + ' ';
-    }
-    lastY = item.transform[5];
-  }
-  return text;
-}
 
 function tokenizeText(str) {
   return new Set(str.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean));
@@ -84,16 +67,33 @@ async function handleNote(bot, ctx, text, chatId) {
       filename = doc.file_name || 'Document';
       const buffer = await downloadTelegramFile(bot, doc.file_id);
 
-      if (doc.mime_type === 'application/pdf' || filename.endsWith('.pdf')) {
-        const parsed = await pdfParse(buffer, { pagerender: customPageRender });
-        const cleanText = parsed.text.replace(/\S{50,}/g, '');
-        contentToSave = `[Document: ${filename}]\n` + (cleanText.trim() || '[Empty PDF]');
-      } else if (filename.endsWith('.xlsx') || filename.endsWith('.xls') || filename.endsWith('.csv')) {
+      if (doc.mime_type === 'application/pdf' || filename.toLowerCase().endsWith('.pdf')) {
+        const parsed = await pdfParse(buffer, { pagerender: renderPdfPage });
+        const cleanText = cleanExtractedText(parsed.text);
+        if (!cleanText) {
+          console.log(`[noteHandler] Skipping empty/scanned PDF: ${filename}`);
+          return safeReplyMarkdown(ctx, `Couldn't extract readable text from *${filename}* (it may be scanned images), so I didn't save it.`, {
+            reply_to_message_id: msg?.message_id
+          });
+        }
+        contentToSave = `[Document: ${filename}]\n${cleanText}`;
+      } else if (filename.toLowerCase().endsWith('.xlsx') || filename.toLowerCase().endsWith('.xls') || filename.toLowerCase().endsWith('.csv')) {
         const wb = xlsx.read(buffer, { type: 'buffer' });
         let sheets = [];
-        wb.SheetNames.forEach(n => sheets.push(`--- ${n} ---\n` + xlsx.utils.sheet_to_csv(wb.Sheets[n])));
-        contentToSave = `[Spreadsheet: ${filename}]\n` + sheets.join('\n');
+        wb.SheetNames.forEach((n) => {
+          const csv = cleanExtractedText(xlsx.utils.sheet_to_csv(wb.Sheets[n]), { stripLongTokens: false });
+          if (csv) sheets.push(`--- ${n} ---\n${csv}`);
+        });
+        if (sheets.length === 0) {
+          console.log(`[noteHandler] Skipping empty spreadsheet: ${filename}`);
+          return;
+        }
+        contentToSave = `[Spreadsheet: ${filename}]\n` + sheets.join('\n\n');
+      } else {
+        contentToSave = cleanExtractedText(text || '');
       }
+    } else {
+      contentToSave = cleanExtractedText(text || '');
     }
 
     if (!contentToSave || contentToSave.trim().length < 15) return;

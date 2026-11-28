@@ -9,6 +9,7 @@ const { handleDeadline, loadAndScheduleExistingDeadlines } = require('./handlers
 const { handleQuestion } = require('./handlers/questionHandler');
 const { handleSummary } = require('./handlers/summaryHandler');
 const { handlePyq } = require('./handlers/pyqHandler');
+const { warmUpOllama } = require('../llmRouter');
 
 if (!process.env.TELEGRAM_BOT_TOKEN) {
   console.error('❌ TELEGRAM_BOT_TOKEN is missing in .env!');
@@ -205,7 +206,10 @@ server.listen(PORT, async () => {
 
     // Start long-polling
     bot.start({
-      onStart: () => console.log("🚀 Class Copilot Telegram Bot is live and polling!"),
+      onStart: () => {
+        console.log("🚀 Class Copilot Telegram Bot is live and polling!");
+        warmUpOllama();
+      },
     }).catch((err) => {
       if (err?.error_code === 409) {
         console.error("❌ [Telegram] 409 Conflict — another Telegram bot instance is already polling with this TELEGRAM_BOT_TOKEN!");

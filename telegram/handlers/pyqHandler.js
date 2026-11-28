@@ -3,24 +3,7 @@ const pdfParse = require('pdf-parse');
 const supabase = require('../../supabaseClient');
 const { fastExtractJson, generatePredictionJson } = require('../../llmRouter');
 const { safeReplyMarkdown } = require('../safeReply');
-
-async function customPageRender(pageData) {
-  const render_options = {
-    normalizeWhitespace: false,
-    disableCombineTextItems: false
-  };
-  const textContent = await pageData.getTextContent(render_options);
-  let lastY, text = '';
-  for (const item of textContent.items) {
-    if (lastY == item.transform[5] || !lastY) {
-      text += item.str + ' ';
-    } else {
-      text += '\n' + item.str + ' ';
-    }
-    lastY = item.transform[5];
-  }
-  return text;
-}
+const { renderPdfPage, cleanExtractedText } = require('../../textCleaner');
 
 async function handlePyq(bot, ctx, text) {
   const msg = ctx.message;
@@ -41,8 +24,14 @@ async function handlePyq(bot, ctx, text) {
     const buffer = await downloadTelegramFile(bot, doc.file_id);
     let rawText = '';
     try {
-      const pdfData = await pdfParse(buffer, { pagerender: customPageRender });
-      rawText = pdfData.text.replace(/\S{50,}/g, '').trim();
+      const pdfData = await pdfParse(buffer, { pagerender: renderPdfPage });
+      rawText = cleanExtractedText(pdfData.text);
+      if (!rawText) {
+        await ctx.reply("Couldn't read text from that PDF — might be a scanned image.", {
+          reply_to_message_id: msg?.message_id
+        });
+        return;
+      }
     } catch (err) {
       console.error('[pyqHandler] Failed to parse PDF:', err);
       await ctx.reply("Couldn't read text from that PDF — might be a scanned image.", {
@@ -77,6 +66,8 @@ Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
   }
 
   // SCENARIO 2: Asking for a Prediction (No document attached)
+  try { await ctx.react('👀'); } catch (_) {}
+  try { await ctx.replyWithChatAction('typing'); } catch (_) {}
   const clean = text.replace(/^\/predict/i, '').replace(/predict/i, '').trim();
   const promptForSubject = `The user is asking for exam predictions or probable questions. Extract the specific academic course or subject name they want a prediction for. If not mentioned, return "Unknown".
 Text: "${clean || text}"

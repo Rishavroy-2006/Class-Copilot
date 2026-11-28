@@ -16,10 +16,33 @@ const { handlePyq } = require('./handlers/pyqHandler');
 const http = require('http');
 const supabase = require('../supabaseClient');
 const { useSupabaseAuthState } = require('../supabaseAuthState');
+const { warmUpOllama } = require('../llmRouter');
 
 let isShuttingDown = false;
 let currentSock = null;
 let isConnected = false;
+
+function getBotIdentifiers(sock) {
+  const botNumber = sock.user?.id ? sock.user.id.split(':')[0].split('@')[0] : null;
+  const botJid = botNumber ? `${botNumber}@s.whatsapp.net` : null;
+  const botLid = sock.user?.lid ? sock.user.lid.split(':')[0].split('@')[0] : null;
+  return { botNumber, botJid, botLid };
+}
+
+function isBotMentioned(sock, msg, text) {
+  const { botNumber, botJid, botLid } = getBotIdentifiers(sock);
+  const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
+  const mentionedJids = contextInfo?.mentionedJid || [];
+  const isMentioned =
+    (botJid && mentionedJids.includes(botJid)) ||
+    (botLid && mentionedJids.some(jid => jid.split(':')[0].split('@')[0] === botLid)) ||
+    (botNumber && text.includes(`@${botNumber}`));
+  const repliedToNumber = contextInfo?.participant?.split(':')[0].split('@')[0];
+  const isReplyToBot = Boolean(
+    repliedToNumber && (repliedToNumber === botNumber || (botLid && repliedToNumber === botLid))
+  );
+  return { botNumber, botLid, mentionedJids, isMentioned, isReplyToBot };
+}
 
 async function startBridge() {
   if (isShuttingDown) return;
@@ -79,6 +102,7 @@ async function startBridge() {
       console.log('✅ Connected to WhatsApp!');
       isConnected = true;
       loadAndScheduleExistingDeadlines(sock);
+      warmUpOllama();
     }
   });
 
@@ -102,8 +126,11 @@ async function startBridge() {
         msg.message = msg.message.viewOnceMessageV2.message;
       }
       
-      const botJid = sock.user?.id ? sock.user.id.split(':')[0].split('@')[0] + '@s.whatsapp.net' : null;
-      if (botJid && msg.key.participant === botJid) continue; // strictly ignore own messages in groups
+      const { botNumber, botLid } = getBotIdentifiers(sock);
+      const participantNum = msg.key.participant?.split(':')[0].split('@')[0];
+      if (participantNum && (participantNum === botNumber || (botLid && participantNum === botLid))) {
+        continue; // strictly ignore own messages in groups (both JID and LID)
+      }
 
       const sender = msg.pushName || msg.key.participant || msg.key.remoteJid;
       const chatId = msg.key.remoteJid; // this is the group ID if it's a group message
@@ -162,16 +189,7 @@ async function startBridge() {
           await sock.sendMessage(chatId, { react: { text: "⏰", key: msg.key } });
           await handleDeadline(sock, msg, text, chatId);
         } else if (category === 'PYQ') {
-          const botNumber = sock.user.id.split(':')[0].split('@')[0];
-          const botJid = `${botNumber}@s.whatsapp.net`;
-          const botLid = sock.user.lid ? sock.user.lid.split(':')[0].split('@')[0] : null;
-          
-          const mentionedJids = msg.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
-          const isMentioned =
-            mentionedJids.includes(botJid) ||
-            (botLid && mentionedJids.some(jid => jid.split('@')[0] === botLid)) ||
-            text.includes(`@${botNumber}`);
-            
+          const { isMentioned } = isBotMentioned(sock, msg, text);
           const hasDoc = !!(msg.message?.documentMessage || msg.message?.documentWithCaptionMessage?.message?.documentMessage);
           const isExplicitCommand = /^\/?(predict|pyq)/i.test(text.trim());
           
@@ -181,26 +199,11 @@ async function startBridge() {
             console.log('[index] Skipped group PYQ request because bot was not @mentioned.');
           }
         } else if (category === 'QUESTION') {
-          // Normalize bot's JID safely (strip any existing :port or @domain first)
-          const botNumber = sock.user.id.split(':')[0].split('@')[0];
-          const botJid = `${botNumber}@s.whatsapp.net`;
-          // WhatsApp uses a privacy-preserving Linked ID (LID) for group mentions
-          const botLid = sock.user.lid ? sock.user.lid.split(':')[0].split('@')[0] : null;
-          
-          // Check if bot was @mentioned: match phone JID, LID, or raw text tag
-          const mentionedJids = msg.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
-          const isMentioned =
-            mentionedJids.includes(botJid) ||
-            (botLid && mentionedJids.some(jid => jid.split('@')[0] === botLid)) ||
-            text.includes(`@${botNumber}`);
+          const { botNumber, botLid, mentionedJids, isMentioned, isReplyToBot } = isBotMentioned(sock, msg, text);
           
           console.log(`[debug] botNumber: ${botNumber}, botLid: ${botLid}`);
           console.log(`[debug] mentionedJids:`, mentionedJids);
-          console.log(`[debug] isMentioned: ${isMentioned}`);
-          
-          // Check if the user is directly replying to a previous bot message
-          const repliedToJid = msg.message?.extendedTextMessage?.contextInfo?.participant;
-          const isReplyToBot = repliedToJid === botJid;
+          console.log(`[debug] isMentioned: ${isMentioned}, isReplyToBot: ${isReplyToBot}`);
 
           // Only answer group questions if explicitly mentioned or replied to. Always answer DMs.
           if (!isGroup || isMentioned || isReplyToBot) {

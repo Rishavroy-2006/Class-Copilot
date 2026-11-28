@@ -40,9 +40,7 @@ function scheduleReminder(bot, chatId, dueDateStr, description, deadlineId) {
   if (reminderTime > new Date()) {
     schedule.scheduleJob(reminderTime, async () => {
       try {
-        await bot.api.sendMessage(chatId, `Heads up, *${description}* is due in 24 hours â°`, {
-          parse_mode: 'Markdown'
-        });
+        await safeSendMarkdown(bot, chatId, `Heads up, *${description}* is due in 24 hours ⏰`);
         if (deadlineId) {
           await supabase.from('deadlines').update({ reminder_sent: true }).eq('id', deadlineId);
         }
@@ -54,9 +52,7 @@ function scheduleReminder(bot, chatId, dueDateStr, description, deadlineId) {
   } else if (dueDate > new Date()) {
     console.log(`[deadlineHandler] Reminder time already passed, firing immediately for: ${description}`);
     try {
-      bot.api.sendMessage(chatId, `Quick reminder — *${description}* is coming up soon â°`, {
-        parse_mode: 'Markdown'
-      }).then(async () => {
+      safeSendMarkdown(bot, chatId, `Quick reminder — *${description}* is coming up soon ⏰`).then(async () => {
         if (deadlineId) {
           await supabase.from('deadlines').update({ reminder_sent: true }).eq('id', deadlineId);
         }
@@ -98,8 +94,7 @@ async function handleDeadline(bot, ctx, text, chatId) {
         ? new Date(due_date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
         : 'soon';
 
-      await ctx.reply(`Got it — added deadline for *${description}* (${formattedDate}) â°`, {
-        parse_mode: 'Markdown',
+      await safeReplyMarkdown(ctx, `Got it — added deadline for *${description}* (${formattedDate}) ⏰`, {
         reply_to_message_id: ctx.message?.message_id
       });
     }

@@ -241,19 +241,62 @@ function formatCsvBlock(text, questionText) {
       output.push(`(Showing ${selectedRows.length} matching rows out of ${enrichedRows.length} total rows)`);
     }
 
-    for (const row of selectedRows) {
+    for (let idx = 0; idx < selectedRows.length; idx++) {
+      const row = selectedRows[idx];
       const lineStr = row.cells
         .filter((c) => c.val !== '')
         .map((c) => `${c.h}: ${c.val}`)
         .join(' | ');
-      output.push(lineStr);
+      output.push(`[Row ${idx + 1}] ${lineStr}`);
     }
   }
 
   return output.join('\n');
 }
 
-function formatNotesForPrompt(notes, questionText = '', maxTotalChars = 16000) {
+function extractRelevantProseExcerpts(text, questionText, maxChars = 5500) {
+  if (text.length <= maxChars) return text;
+
+  const terms = extractSearchTerms(questionText);
+  // Split into ~700-char chunks on newline/sentence boundaries
+  const paragraphs = text.split(/\n{2,}/).filter((p) => p.trim().length > 0);
+  const blocks = paragraphs.length > 3 ? paragraphs : text.match(/[\s\S]{1,700}(?:\s|$)/g) || [text];
+
+  // Always preserve document header/intro
+  const header = blocks[0].substring(0, 600);
+  if (terms.length === 0) {
+    return text.substring(0, maxChars);
+  }
+
+  const scored = blocks.slice(1).map((blk, idx) => {
+    const lower = blk.toLowerCase();
+    let hits = 0;
+    for (const t of terms) {
+      if (lower.includes(t)) hits += 1;
+    }
+    return { idx, blk, hits };
+  });
+
+  const matched = scored
+    .filter((b) => b.hits > 0)
+    .sort((a, b) => b.hits - a.hits || a.idx - b.idx);
+
+  if (matched.length === 0) {
+    return text.substring(0, maxChars);
+  }
+
+  const chosen = [header];
+  let len = header.length;
+  for (const m of matched) {
+    if (len + m.blk.length + 10 > maxChars) break;
+    chosen.push(m.blk.trim());
+    len += m.blk.length + 2;
+  }
+
+  return chosen.join('\n\n');
+}
+
+function formatNotesForPrompt(notes, questionText = '', maxTotalChars = 9000) {
   if (!notes || notes.length === 0) return '';
 
   const chunks = [];
@@ -261,15 +304,17 @@ function formatNotesForPrompt(notes, questionText = '', maxTotalChars = 16000) {
 
   for (let i = 0; i < notes.length; i++) {
     const n = notes[i];
-    const perNoteCap = i === 0 ? 14000 : i === 1 ? 5000 : 3000;
+    const perNoteCap = i === 0 ? 7500 : i === 1 ? 3000 : 1800;
     const remaining = maxTotalChars - used;
-    if (remaining <= 500) break;
+    if (remaining <= 400) break;
 
     const sliceLen = Math.min(perNoteCap, remaining);
     // Normalize legacy escaped newlines and format CSV sheets cleanly
     let normalized = (n.content || '').replace(/\\n/g, '\n');
     if (normalized.includes('[Spreadsheet:') || /^---\s*Sheet/im.test(normalized)) {
       normalized = formatCsvBlock(normalized, questionText);
+    } else {
+      normalized = extractRelevantProseExcerpts(normalized, questionText, sliceLen);
     }
     const body = normalized.substring(0, sliceLen);
     used += body.length;

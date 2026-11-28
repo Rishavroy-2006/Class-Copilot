@@ -1,29 +1,17 @@
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const pdfParse = require('pdf-parse');
 const xlsx = require('xlsx');
 const crypto = require('crypto');
 const supabase = require('../../supabaseClient');
 const { fastExtractJson, embedText } = require('../../llmRouter');
+const { downloadDocumentBuffer } = require('../utils/downloadDocumentBuffer');
+const { renderPdfPage, cleanExtractedText } = require('../../textCleaner');
 
-const MAX_PDF_SIZE_MB = 10;
+const MAX_DOC_SIZE_MB = Number(process.env.MAX_DOC_SIZE_MB || 25);
 const JACCARD_THRESHOLD = 0.85; // notes with >85% word overlap are considered duplicates
 
-async function customPageRender(pageData) {
-  const render_options = {
-    normalizeWhitespace: false,
-    disableCombineTextItems: false
-  };
-  const textContent = await pageData.getTextContent(render_options);
-  let lastY, text = '';
-  for (const item of textContent.items) {
-    if (lastY == item.transform[5] || !lastY) {
-      text += item.str + ' ';
-    } else {
-      text += '\n' + item.str + ' ';
-    }
-    lastY = item.transform[5];
-  }
-  return text;
+function getFileSizeBytes(docMessage) {
+  if (!docMessage?.fileLength) return 0;
+  return Number(docMessage.fileLength) || 0;
 }
 
 function tokenizeText(str) {
@@ -79,39 +67,63 @@ async function handleNote(msg, text, chatId, sock) {
       const isPdf = docMessage.mimetype === 'application/pdf' || docMessage.fileName?.toLowerCase().endsWith('.pdf');
 
       if (isPdf) {
-        if (docMessage.fileLength > MAX_PDF_SIZE_MB * 1024 * 1024) {
-          console.log(`[noteHandler] Skipping PDF > ${MAX_PDF_SIZE_MB}MB`);
+        const sizeBytes = getFileSizeBytes(docMessage);
+        if (sizeBytes > MAX_DOC_SIZE_MB * 1024 * 1024) {
+          console.log(`[noteHandler] Skipping PDF (${(sizeBytes / (1024 * 1024)).toFixed(1)}MB > ${MAX_DOC_SIZE_MB}MB)`);
+          try { await sock.sendMessage(chatId, { react: { text: '⚠️', key: msg.key } }); } catch {}
+          await sock.sendMessage(chatId, { text: `That PDF is over ${MAX_DOC_SIZE_MB}MB, so I skipped it to avoid memory overload.` }, { quoted: msg });
           return;
         }
 
-        // Efficiently download and parse PDF
-        const stream = await downloadContentFromMessage(docMessage, 'document');
-        const chunks = [];
-        for await (const chunk of stream) {
-          chunks.push(chunk);
+        // Download and decrypt PDF safely with automatic retries
+        let buffer;
+        try {
+          buffer = await downloadDocumentBuffer(docMessage, {
+            maxBytes: MAX_DOC_SIZE_MB * 1024 * 1024,
+          });
+        } catch (dlErr) {
+          console.error('[noteHandler] Failed to download PDF:', dlErr.message);
+          try { await sock.sendMessage(chatId, { react: { text: '❌', key: msg.key } }); } catch {}
+          await sock.sendMessage(chatId, { text: `Couldn't download that PDF due to a network issue — please re-send it once your connection stabilizes.` }, { quoted: msg });
+          return;
         }
-        const buffer = Buffer.concat(chunks);
 
         try {
-          const pdfData = await pdfParse(buffer, { pagerender: customPageRender });
-          const cleanText = pdfData.text.replace(/\S{50,}/g, '');
-          contentToSave = `[Document: ${docMessage.fileName || 'Untitled PDF'}]\n` + (cleanText.trim() || '[Empty PDF]');
+          const pdfData = await pdfParse(buffer, { pagerender: renderPdfPage });
+          const cleanText = cleanExtractedText(pdfData.text);
+          if (!cleanText) {
+            console.log(`[noteHandler] Skipping empty/scanned PDF: ${docMessage.fileName || 'Untitled PDF'}`);
+            try { await sock.sendMessage(chatId, { react: { text: '⚠️', key: msg.key } }); } catch {}
+            await sock.sendMessage(chatId, { text: `Couldn't extract readable text from *${docMessage.fileName || 'that PDF'}* (it may be scanned images), so I didn't save it.` }, { quoted: msg });
+            return;
+          }
+          contentToSave = `[Document: ${docMessage.fileName || 'Untitled PDF'}]\n${cleanText}`;
         } catch (parseErr) {
           console.error('[noteHandler] Failed to parse PDF:', parseErr);
-          contentToSave = '[Unparseable PDF]';
+          try { await sock.sendMessage(chatId, { react: { text: '⚠️', key: msg.key } }); } catch {}
+          await sock.sendMessage(chatId, { text: `Couldn't parse *${docMessage.fileName || 'that PDF'}*, so I skipped saving it.` }, { quoted: msg });
+          return;
         }
       } else if (isSpreadsheet) {
-        if (docMessage.fileLength > MAX_PDF_SIZE_MB * 1024 * 1024) {
-          console.log(`[noteHandler] Skipping Spreadsheet > ${MAX_PDF_SIZE_MB}MB`);
+        const sizeBytes = getFileSizeBytes(docMessage);
+        if (sizeBytes > MAX_DOC_SIZE_MB * 1024 * 1024) {
+          console.log(`[noteHandler] Skipping Spreadsheet (${(sizeBytes / (1024 * 1024)).toFixed(1)}MB > ${MAX_DOC_SIZE_MB}MB)`);
+          try { await sock.sendMessage(chatId, { react: { text: '⚠️', key: msg.key } }); } catch {}
+          await sock.sendMessage(chatId, { text: `That spreadsheet is over ${MAX_DOC_SIZE_MB}MB, so I skipped it.` }, { quoted: msg });
           return;
         }
 
-        const stream = await downloadContentFromMessage(docMessage, 'document');
-        const chunks = [];
-        for await (const chunk of stream) {
-          chunks.push(chunk);
+        let buffer;
+        try {
+          buffer = await downloadDocumentBuffer(docMessage, {
+            maxBytes: MAX_DOC_SIZE_MB * 1024 * 1024,
+          });
+        } catch (dlErr) {
+          console.error('[noteHandler] Failed to download Spreadsheet:', dlErr.message);
+          try { await sock.sendMessage(chatId, { react: { text: '❌', key: msg.key } }); } catch {}
+          await sock.sendMessage(chatId, { text: `Couldn't download that spreadsheet due to a network issue — please re-send it in a moment.` }, { quoted: msg });
+          return;
         }
-        const buffer = Buffer.concat(chunks);
 
         try {
           const workbook = xlsx.read(buffer, { type: 'buffer' });
@@ -119,18 +131,28 @@ async function handleNote(msg, text, chatId, sock) {
           
           for (const sheetName of workbook.SheetNames) {
             const sheet = workbook.Sheets[sheetName];
-            const csvText = xlsx.utils.sheet_to_csv(sheet);
-            if (csvText.trim()) {
-              textParts.push(`--- Sheet: ${sheetName} ---\n${csvText.trim()}`);
+            const csvText = cleanExtractedText(xlsx.utils.sheet_to_csv(sheet), { stripLongTokens: false });
+            if (csvText) {
+              textParts.push(`--- Sheet: ${sheetName} ---\n${csvText}`);
             }
           }
-          contentToSave = `[Document: ${docMessage.fileName || 'Untitled Spreadsheet'}]\n` + (textParts.join('\n\n') || '[Empty Spreadsheet]');
+          if (textParts.length === 0) {
+            console.log(`[noteHandler] Skipping empty spreadsheet: ${docMessage.fileName || 'Untitled Spreadsheet'}`);
+            try { await sock.sendMessage(chatId, { react: { text: '⚠️', key: msg.key } }); } catch {}
+            return;
+          }
+          contentToSave = `[Spreadsheet: ${docMessage.fileName || 'Untitled Spreadsheet'}]\n` + textParts.join('\n\n');
         } catch (parseErr) {
           console.error('[noteHandler] Failed to parse Spreadsheet:', parseErr);
-          contentToSave = '[Unparseable Spreadsheet]';
+          try { await sock.sendMessage(chatId, { react: { text: '⚠️', key: msg.key } }); } catch {}
+          return;
         }
       } else {
-        contentToSave = docMessage.caption || docMessage.fileName || '[Non-PDF Document]';
+        contentToSave = cleanExtractedText(docMessage.caption || '');
+        if (!contentToSave) {
+          console.log('[noteHandler] Skipping non-PDF/non-spreadsheet document with no caption.');
+          return;
+        }
       }
     } else if (imgMessage) {
         if (!imgMessage.caption) {
@@ -151,6 +173,7 @@ async function handleNote(msg, text, chatId, sock) {
 
     if (existing && existing.length > 0) {
       console.log('[noteHandler] Duplicate note detected (exact match) — skipping save.');
+      try { await sock.sendMessage(chatId, { react: { text: '✅', key: msg.key } }); } catch {}
       return;
     }
 
@@ -169,6 +192,7 @@ async function handleNote(msg, text, chatId, sock) {
         const score = jaccardSimilaritySets(setA, setB);
         if (score >= JACCARD_THRESHOLD) {
           console.log(`[noteHandler] Near-duplicate note detected (Jaccard: ${score.toFixed(2)}) — skipping save.`);
+          try { await sock.sendMessage(chatId, { react: { text: '✅', key: msg.key } }); } catch {}
           return;
         }
       }
@@ -209,8 +233,10 @@ async function handleNote(msg, text, chatId, sock) {
 
     if (error) {
       console.error('[noteHandler] Supabase insert error:', error);
+      try { await sock.sendMessage(chatId, { react: { text: '❌', key: msg.key } }); } catch {}
     } else {
       console.log(`[noteHandler] Saved note for subject: ${subject}`);
+      try { await sock.sendMessage(chatId, { react: { text: '✅', key: msg.key } }); } catch {}
     }
 
   } catch (error) {

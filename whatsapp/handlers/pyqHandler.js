@@ -1,33 +1,26 @@
-﻿const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const pdfParse = require('pdf-parse');
 const supabase = require('../../supabaseClient');
 const { fastExtractJson, generatePredictionJson } = require('../../llmRouter');
+const { downloadDocumentBuffer } = require('../utils/downloadDocumentBuffer');
+const { renderPdfPage, cleanExtractedText } = require('../../textCleaner');
 
-async function customPageRender(pageData) {
-  const render_options = {
-    normalizeWhitespace: false,
-    disableCombineTextItems: false
-  };
-  const textContent = await pageData.getTextContent(render_options);
-  let lastY, text = '';
-  for (const item of textContent.items) {
-    if (lastY == item.transform[5] || !lastY) {
-      text += item.str + ' ';
-    } else {
-      text += '\n' + item.str + ' ';
-    }
-    lastY = item.transform[5];
-  }
-  return text;
-}
+const MAX_DOC_SIZE_MB = Number(process.env.MAX_DOC_SIZE_MB || 25);
 
 async function handlePyq(sock, msg, text, chatId) {
   const docMessage = msg.message?.documentMessage || msg.message?.documentWithCaptionMessage?.message?.documentMessage;
 
   // SCENARIO 1: Uploading a PYQ document explicitly
   if (docMessage) {
-    if (docMessage.mimetype !== 'application/pdf') {
+    const isPdf = docMessage.mimetype === 'application/pdf' || docMessage.fileName?.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
       await sock.sendMessage(chatId, { text: `Send past papers as a PDF — only PDFs work for PYQs right now.` }, { quoted: msg });
+      return;
+    }
+
+    const sizeBytes = Number(docMessage.fileLength) || 0;
+    if (sizeBytes > MAX_DOC_SIZE_MB * 1024 * 1024) {
+      try { await sock.sendMessage(chatId, { react: { text: '⚠️', key: msg.key } }); } catch {}
+      await sock.sendMessage(chatId, { text: `That PDF is over ${MAX_DOC_SIZE_MB}MB, so I skipped it.` }, { quoted: msg });
       return;
     }
 
@@ -51,15 +44,15 @@ Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
   // 2. Download and parse PDF
   let rawText = '';
   try {
-    const stream = await downloadContentFromMessage(docMessage, 'document');
-    const chunks = [];
-    for await (const chunk of stream) {
-      chunks.push(chunk);
+    const buffer = await downloadDocumentBuffer(docMessage, {
+      maxBytes: MAX_DOC_SIZE_MB * 1024 * 1024,
+    });
+    const pdfData = await pdfParse(buffer, { pagerender: renderPdfPage });
+    rawText = cleanExtractedText(pdfData.text);
+    if (!rawText) {
+      await sock.sendMessage(chatId, { text: `Couldn't read text from that PDF — might be a scanned image.` }, { quoted: msg });
+      return;
     }
-    const buffer = Buffer.concat(chunks);
-    const pdfData = await pdfParse(buffer, { pagerender: customPageRender });
-    const cleanText = pdfData.text.replace(/\S{50,}/g, '');
-    rawText = cleanText.trim();
   } catch (err) {
     console.error('[pyqHandler] Failed to parse PDF:', err);
     await sock.sendMessage(chatId, { text: `Couldn't read text from that PDF — might be a scanned image.` }, { quoted: msg });
@@ -72,6 +65,8 @@ Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
   }
 
   // SCENARIO 2: Asking for a Prediction (No document attached)
+  try { await sock.sendMessage(chatId, { react: { text: "⏳", key: msg.key } }); } catch {}
+  try { await sock.sendPresenceUpdate('composing', chatId); } catch {}
   const promptForSubject = `The user is asking for exam predictions or probable questions. Extract the specific academic course or subject name they want a prediction for. If not mentioned, return "Unknown".
 Text: "${text}"
 Return JSON in format: {"subject": "Subject Name"}`;
@@ -84,10 +79,13 @@ Return JSON in format: {"subject": "Subject Name"}`;
 
   if (subject === 'Unknown') {
     await sock.sendMessage(chatId, { text: `Which subject? Try something like "predict Data Structures"` }, { quoted: msg });
+    try { await sock.sendPresenceUpdate('paused', chatId); } catch {}
     return;
   }
 
   await runPredictionForSubject(sock, chatId, subject);
+  try { await sock.sendMessage(chatId, { react: { text: "✅", key: msg.key } }); } catch {}
+  try { await sock.sendPresenceUpdate('paused', chatId); } catch {}
 }
 
 async function processPyqText(sock, chatId, subject, year, rawText) {
