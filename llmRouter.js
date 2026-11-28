@@ -34,17 +34,17 @@ async function checkPromptGuard(text) {
 
 async function callGemini(contents, config = {}) {
   const models = [
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite'
+    'gemini-3.5-flash-lite',  // fastest & most available — start here
+    'gemini-2.5-flash-lite',  // reliable fallback
+    'gemini-2.5-flash',       // larger fallback for complex prompts
+    'gemini-3.5-flash',       // last resort
   ];
 
   let lastError;
   for (const model of models) {
     try {
       const response = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Request timed out after 15 seconds')), 15000);
+        const timer = setTimeout(() => reject(new Error('Request timed out after 20 seconds')), 20000);
         ai.models.generateContent({ model, contents, config })
           .then(res => { clearTimeout(timer); resolve(res); })
           .catch(err => { clearTimeout(timer); reject(err); });
@@ -94,36 +94,49 @@ async function fastExtractJson(prompt) {
 /**
  * RAG Question Answering
  * Priority Logic:
- * - If contextLength > 4000 OR Groq unavailable -> Try Gemini Flash Lite first (huge context window)
- * - Otherwise -> Try Groq openai/gpt-oss-120b first
- * - Automatic Failover on error/rate limit
+ * - Always try Gemini first (not a reasoning model → no empty output bug, great context window)
+ * - Groq gpt-oss-20b as fallback (non-reasoning, works within token budget)
+ * - Groq gpt-oss-120b as last resort (reasoning model — may output empty on short prompts)
  */
 async function generateAnswer(prompt, contextLength = 0) {
-  const preferGemini = contextLength > 4000 || !groq;
-
-  if (preferGemini && ai) {
-    console.log(`[llmRouter] Routing to Gemini (Context Length: ${contextLength})`);
+  // Always prefer Gemini for RAG answers — it's not a reasoning model and handles
+  // any context length well. gpt-oss-120b is a reasoning model and may produce
+  // empty content when chain-of-thought tokens exhaust the budget.
+  if (ai) {
+    console.log(`[llmRouter] Routing to Gemini for RAG answer (Context Length: ${contextLength})`);
     try {
       const response = await callGemini(prompt);
-      return response.text;
+      const text = response.text?.trim();
+      if (text) return text;
+      console.warn('[llmRouter] Gemini returned empty text, falling back to Groq...');
     } catch (err) {
-      console.warn('[llmRouter] Gemini failed entirely, attempting failover to Groq 120B...', err.message);
-      if (groq) return await callGroq120B(prompt);
-      throw err;
+      console.warn('[llmRouter] Gemini failed for RAG, trying Groq fallback...', err.message);
     }
   }
 
+  // Fallback: Groq gpt-oss-20b (non-reasoning, predictable output)
   if (groq) {
-    console.log(`[llmRouter] Routing to Groq 120B (Context Length: ${contextLength})`);
+    console.log(`[llmRouter] Fallback to Groq gpt-oss-20b (Context Length: ${contextLength})`);
     try {
+      const completion = await groq.chat.completions.create({
+        model: 'openai/gpt-oss-20b',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.3,
+        max_tokens: 800,
+      });
+      const text = completion.choices[0]?.message?.content?.trim();
+      if (text) return text;
+      console.warn('[llmRouter] gpt-oss-20b returned empty, trying 120B last resort...');
+    } catch (err) {
+      console.warn('[llmRouter] gpt-oss-20b failed, trying 120B last resort...', err.message);
+    }
+
+    // Last resort: gpt-oss-120b with high token budget (reasoning model — needs room)
+    try {
+      console.log('[llmRouter] Last resort: Groq gpt-oss-120b');
       return await callGroq120B(prompt);
     } catch (err) {
-      console.warn('[llmRouter] Groq 120B failed/rate-limited, attempting failover to Gemini...', err.message);
-      if (ai) {
-        const response = await callGemini(prompt);
-        return response.text;
-      }
-      throw err;
+      console.error('[llmRouter] All Groq models failed:', err.message);
     }
   }
 
@@ -228,20 +241,30 @@ ${text}
 
 Reply ONLY with the bullet points:`;
 
-  if (groq) {
+  // Prefer Gemini for summaries — gpt-oss-120b is a reasoning model that
+  // may exhaust its max_tokens on chain-of-thought before producing visible output.
+  if (ai) {
     try {
-      return await callGroq120B(prompt);
+      const response = await callGemini(prompt);
+      const text = response.text?.trim();
+      if (text) return text;
     } catch (err) {
-      console.warn('[llmRouter] Groq summary failed, falling back to Gemini:', err.message);
+      console.warn('[llmRouter] Gemini summary failed, falling back to Groq:', err.message);
     }
   }
 
-  // Fallback to Gemini
-  if (ai) {
+  // Fallback to Groq gpt-oss-20b (non-reasoning, predictable output)
+  if (groq) {
     try {
-      return await callGemini(prompt);
+      const completion = await groq.chat.completions.create({
+        model: 'openai/gpt-oss-20b',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.3,
+        max_tokens: 500,
+      });
+      return completion.choices[0]?.message?.content?.trim() || null;
     } catch (err) {
-      console.error('[llmRouter] Gemini summary failed:', err.message);
+      console.error('[llmRouter] Groq gpt-oss-20b summary failed:', err.message);
     }
   }
 

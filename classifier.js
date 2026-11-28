@@ -1,7 +1,7 @@
 /**
  * classifier.js
  * ----------------------------------------------------------------------------
- * Sorts every incoming message into one of: NOTE, DEADLINE, QUESTION, NOISE.
+ * Sorts every incoming message into one of: NOTE, DEADLINE, QUESTION, NOISE, PYQ.
  *
  * Strategy: try cheap, instant, free rule-based checks first. Only fall back
  * to an LLM call for the genuinely ambiguous leftovers — keeps things fast,
@@ -38,16 +38,19 @@ const EMOJI_ONLY_PATTERN = /^[\p{Extended_Pictographic}\s]+$/u;
 const ABSENCE_PATTERN = /\b(out\s+of\s+station|out\s+of\s+kolkata|can't\s+attend|cannot\s+attend|won't\s+attend|family\s+urgency|family\s+emergency|sorry\s+ma'?m|not\s+able\s+to\s+attend)\b/i;
 const SYSTEM_PATTERN = /(message\s+was\s+deleted|media\s+omitted|pinned\s+a\s+message|added\s+the\s+group|removed\s+the\s+group|community\s+admin|changed\s+the\s+description)/i;
 
-// Highly strict educational domains (YouTube is removed because it's too ambiguous)
+// Highly strict educational domains
 const NOTE_URL_PATTERN = /https?:\/\/(www\.)?(drive\.google|docs\.google|forms\.gle|nit\.ac\.in|devfolio\.co|github\.com|skillindiadigital|1drv\.ms|onedrive\.live\.com|mega\.nz)/i;
 
-const QUESTION_PATTERN = /(\?(\s*@\d+)*$|^(what|why|who|where|when|how|can|could|will|would|does|do|is|are|whose)\b|^any(one|body)\b|^any(one|body)\s+ha(s|ve)\b|^has\s+anyone\b|^can\s+(someone|anyone)\b|^pls\b|^please\b.*\b(send|share|give)\b|\b(need|send|share|provide)\s+(notes|pdf|link|material|assignment|syllabus)\b|where\s+can\s+i|roll\s+no)/i;
+const QUESTION_PATTERN = /(\?(\s*@\w+)*$|^(what|why|who|where|when|how|can|could|will|would|does|do|is|are|whose)\b|^any(one|body)\b|^any(one|body)\s+ha(s|ve)\b|^has\s+anyone\b|^can\s+(someone|anyone)\b|^pls\b|^please\b.*\b(send|share|give)\b|\b(need|send|share|provide)\s+(notes|pdf|link|material|assignment|syllabus)\b|where\s+can\s+i|roll\s+no)/i;
 
 const ANNOUNCEMENT_PATTERN = /(dear\s+(students|all)|please\s+note|kindly|attention|this\s+is\s+for\s+your\s+information|you\s+are\s+requested|you\s+are\s+advised|gentle\s+reminder)/i;
 const IMPORTANT_ANNOUNCEMENT_PATTERN = /\b(urgent|attention|notice|action\s+required|important\s+announcement|important\s+notice)\b/i;
 const IMPORTANT_LIST = /\b(contact|collect|meet|today|tomorrow|urgent|report|come)\b/i;
 
 function hasMediaAttachment(msg) {
+  if (!msg) return false;
+  // Support Telegram message object (ctx.message)
+  if (msg.document || msg.photo || msg.video) return true;
   const m = msg.message || {};
   return Boolean(
     m.documentMessage ||
@@ -60,7 +63,7 @@ function hasMediaAttachment(msg) {
 function ruleBasedClassify(text, msg) {
   const trimmed = (text || '').trim();
 
-  // If there is no text, only classify as NOTE if it's a document/image. Otherwise (stickers, audio) it's NOISE.
+  // If there is no text, only classify as NOTE if it's a document/image.
   if (!trimmed) {
     if (hasMediaAttachment(msg)) return 'NOTE';
     return 'NOISE';
@@ -76,40 +79,47 @@ function ruleBasedClassify(text, msg) {
     return 'NOISE';
   }
 
-  // 1.5. Questions (strip mentions first to catch things like "@123 what is...")
-  const cleanText = trimmed.replace(/@\d+\s*/g, '').trim();
+  // 1.5. Questions (strip @mentions first)
+  const cleanText = trimmed.replace(/@\w+\s*/g, '').trim();
   if (QUESTION_PATTERN.test(cleanText)) {
     return 'QUESTION';
   }
 
-  // 2. Roll call / Name lists (lots of contiguous names) → NOISE
+  // *** FIX: 2. DEADLINE rule — BEFORE name-list and LLM fallback ***
+  // Catches: "OS Assignment 1 submission by Thursday 5 PM"
+  //          "Submit the report by 15 Nov"
+  //          "Exam tomorrow 10 AM"
+  //          "Fee payment deadline 20th Dec"
+  if (DEADLINE_KEYWORDS.test(trimmed) && (DATE_PATTERN.test(trimmed) || TIME_PATTERN.test(trimmed))) {
+    return 'DEADLINE';
+  }
+
+  // 2.5. Announcement-style deadline (no explicit date but strong authority signal)
+  if ((ANNOUNCEMENT_PATTERN.test(trimmed) || IMPORTANT_ANNOUNCEMENT_PATTERN.test(trimmed)) && DEADLINE_KEYWORDS.test(trimmed)) {
+    return 'DEADLINE';
+  }
+
+  // 3. Roll call / Name lists (lots of contiguous names) → NOISE
   const lines = trimmed.split('\n').filter(l => l.trim().length > 0);
-  // Match lines that look like "1. John Doe" or just "John Doe" (mostly alphabetical, minimal punctuation)
-  const nameLines = lines.filter(l => /^(?:\d+[\.\)]\s*)?[A-Za-z\s\.]{3,}$/.test(l.trim()));
-  
-  // Threshold increased to 8 to avoid falsely flagging a short list of study topics (e.g., a 5-item syllabus)
+  const nameLines = lines.filter(l => /^(?:\d+[.)]\s*)?[A-Za-z\s.]{3,}$/.test(l.trim()));
   if (lines.length >= 8 && nameLines.length >= 8) {
     if (!IMPORTANT_LIST.test(trimmed)) {
       return 'NOISE';
     }
   }
 
-  // 3. Explicit Notes (Study links or Media)
+  // 4. Explicit Notes (Study links or Media)
   if (hasMediaAttachment(msg) || NOTE_URL_PATTERN.test(trimmed)) {
-    // If the media has a significant caption, or if it's a YouTube link, 
-    // pass it to the LLM. The AI will read the text and decide if it's a meme/joke or an actual note.
     if (trimmed.length > 150 || /youtube\.com|youtu\.be/i.test(trimmed)) {
-      return null;
+      return null; // let LLM decide
     }
-    
-    // If it contains deadline keywords, pass to LLM to decide between DEADLINE and NOTE
     if (DEADLINE_KEYWORDS.test(trimmed)) {
-      return null;
+      return null; // let LLM decide between DEADLINE and NOTE
     }
     return 'NOTE';
   }
 
-  // 4. Everything else (Questions, Deadlines, conversational notes, ambiguous text) → Hand off to LLM
+  // 5. Everything else → LLM fallback
   return null;
 }
 
@@ -118,43 +128,48 @@ function ruleBasedClassify(text, msg) {
 // ---------------------------------------------------------------------------
 
 async function llmClassify(text) {
-  const prompt = `Classify this class group chat message into exactly one word: NOTE, DEADLINE, QUESTION, or NOISE.
+  const prompt = `You are classifying a college class group chat message. Reply with EXACTLY one word from: NOTE, DEADLINE, QUESTION, NOISE, PYQ.
 
-- NOTE: shares study material, notes, or resources (MUST contain actual educational content, files, or links. Casual discussions are NOT notes).
-- DEADLINE: mentions an assignment, exam, or submission with a time reference
-- QUESTION: is genuinely asking something that needs an answer
-- NOISE: casual chat, jokes, greetings, personal achievements, opinions, or anything not explicitly a NOTE, DEADLINE, or QUESTION
+Definitions:
+- NOTE: shares actual study material, lecture notes, or resources (must contain educational content, files, or links)
+- DEADLINE: mentions an assignment, exam, submission, fee, or event that students must attend/complete (even without an explicit date)
+- QUESTION: genuinely asking something that needs an answer
+- PYQ: past year question paper upload or exam prediction request
+- NOISE: casual chat, greetings, jokes, opinions, personal talk, or anything not in the above categories
 
-If in doubt between NOISE and NOTE for conversational text, ALWAYS choose NOISE.
+Message: ${text}
 
-Message: "${text}"
+Reply with only the single category word.`;
 
-Reply with only the single category word, nothing else.`;
-
+  // Primary: Groq gpt-oss-20b (lighter, works within token limits for single-word output)
   if (groq) {
     try {
       const completion = await groq.chat.completions.create({
-        model: 'openai/gpt-oss-120b', // fast + free-tier friendly on Groq
+        model: 'openai/gpt-oss-20b',
         messages: [{ role: 'user', content: prompt }],
         temperature: 0,
-        max_tokens: 5,
+        max_tokens: 20, // enough for chain-of-thought + the word
       });
 
       const raw = completion.choices[0]?.message?.content?.trim().toUpperCase();
-      const match = CATEGORIES.find((c) => raw?.includes(c));
-      return match || 'NOISE';
+      if (raw) {
+        const match = CATEGORIES.find((c) => raw.includes(c));
+        if (match) return match;
+      }
     } catch (err) {
-      console.warn('[classifier] Groq classification failed, trying Gemini fallback...', err.message);
+      console.warn('[classifier] Groq gpt-oss-20b failed, trying Gemini...', err.message);
     }
   }
 
+  // Fallback: Gemini Flash Lite (use correct available model names)
   if (ai) {
     const models = [
+      'gemini-2.5-flash-lite',
       'gemini-3.5-flash-lite',
-      'gemini-3.1-flash-lite'
+      'gemini-2.5-flash',
     ];
     let lastErr;
-    
+
     for (const model of models) {
       try {
         const response = await ai.models.generateContent({
@@ -162,12 +177,12 @@ Reply with only the single category word, nothing else.`;
           contents: prompt,
           config: {
             temperature: 0,
-            maxOutputTokens: 5,
+            maxOutputTokens: 10,
           }
         });
         const raw = response.text?.trim().toUpperCase();
         const match = CATEGORIES.find((c) => raw?.includes(c));
-        return match || 'NOISE';
+        if (match) return match;
       } catch (err) {
         console.warn(`[classifier] Gemini ${model} failed: ${err.message}. Trying next...`);
         lastErr = err;

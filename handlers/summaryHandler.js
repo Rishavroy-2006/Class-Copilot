@@ -1,21 +1,19 @@
+// handlers/summaryHandler.js
 const { generateSummary } = require('../llmRouter');
 
-/**
- * Handle a "summarize this" command
- */
-async function handleSummary(sock, msg, quotedText, chatId) {
+async function handleSummary(bot, ctx, targetText) {
   try {
-    console.log(`[summaryHandler] Generating summary for text length: ${quotedText.length}`);
-    
-    // React to let user know we are processing it
-    await sock.sendMessage(chatId, { react: { text: "📝", key: msg.key } });
+    console.log(`[summaryHandler] Generating summary for text length: ${targetText.length}`);
 
-    // Generate summary
-    const summary = await generateSummary(quotedText);
+    try { await ctx.react('📝'); } catch (_) {}
 
-    // Send summary back as a reply
+    const summary = await generateSummary(targetText);
+
     const replyText = `*Summary:*\n\n${summary}`;
-    await sock.sendMessage(chatId, { text: replyText }, { quoted: msg });
+    await ctx.reply(replyText, {
+      parse_mode: 'Markdown',
+      reply_to_message_id: ctx.message?.message_id
+    });
 
     console.log('[summaryHandler] Summary sent successfully.');
   } catch (err) {

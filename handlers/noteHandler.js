@@ -1,11 +1,11 @@
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+// handlers/noteHandler.js
 const pdfParse = require('pdf-parse');
 const xlsx = require('xlsx');
 const crypto = require('crypto');
+const axios = require('axios');
 const supabase = require('../supabaseClient');
 const { fastExtractJson, embedText } = require('../llmRouter');
 
-const MAX_PDF_SIZE_MB = 10;
 const JACCARD_THRESHOLD = 0.85; // notes with >85% word overlap are considered duplicates
 
 async function customPageRender(pageData) {
@@ -37,8 +37,15 @@ function jaccardSimilaritySets(setA, setB) {
   return intersection.size / union.size;
 }
 
+async function downloadTelegramFile(bot, fileId) {
+  const file = await bot.api.getFile(fileId);
+  const url = `https://api.telegram.org/file/bot${process.env.TELEGRAM_BOT_TOKEN}/${file.file_path}`;
+  const resp = await axios.get(url, { responseType: 'arraybuffer' });
+  return Buffer.from(resp.data);
+}
+
 async function extractSubjectFromText(text, filename = '') {
-  const fileContext = filename ? `Filename: ${filename}\\n` : '';
+  const fileContext = filename ? `Filename: ${filename}\n` : '';
   const prompt = `Analyze the following text.
 1. Determine the specific academic course or subject name (e.g., Data Structures, Operating Systems, Cryptography). Do not use broad category names like "Computer Science" if a specific course name is present.
 2. If the text appears to be a list of names, volunteers, or administrative data without a clear academic subject, categorize it based on the filename or label it "General List".
@@ -62,96 +69,49 @@ ${fileContext}${text.substring(0, 1500)}...`;
   }
 }
 
-async function handleNote(msg, text, chatId, sock) {
-  let contentToSave = text;
+async function handleNote(bot, ctx, text, chatId) {
+  const msg = ctx.message;
+  let contentToSave = text || '';
   let subject = 'General';
   let isPyq = false;
   let year = 'unknown';
+  let filename = '';
 
   try {
-    const docMessage = msg.message?.documentMessage;
-    const imgMessage = msg.message?.imageMessage;
+    if (msg.document) {
+      const doc = msg.document;
+      filename = doc.file_name || 'Document';
+      const buffer = await downloadTelegramFile(bot, doc.file_id);
 
-    if (docMessage) {
-      const isSpreadsheet = docMessage.mimetype?.includes('spreadsheetml') || docMessage.mimetype?.includes('ms-excel') || docMessage.mimetype?.includes('csv') || docMessage.fileName?.endsWith('.xlsx') || docMessage.fileName?.endsWith('.xls') || docMessage.fileName?.endsWith('.csv');
-
-      if (docMessage.mimetype === 'application/pdf') {
-        if (docMessage.fileLength > MAX_PDF_SIZE_MB * 1024 * 1024) {
-          console.log(`[noteHandler] Skipping PDF > ${MAX_PDF_SIZE_MB}MB`);
-          return;
-        }
-
-        // Efficiently download and parse PDF
-        const stream = await downloadContentFromMessage(docMessage, 'document');
-        const chunks = [];
-        for await (const chunk of stream) {
-          chunks.push(chunk);
-        }
-        const buffer = Buffer.concat(chunks);
-
-        try {
-          const pdfData = await pdfParse(buffer, { pagerender: customPageRender });
-          const cleanText = pdfData.text.replace(/\S{50,}/g, '');
-          contentToSave = `[Document: ${docMessage.fileName || 'Untitled PDF'}]\n` + (cleanText.trim() || '[Empty PDF]');
-        } catch (parseErr) {
-          console.error('[noteHandler] Failed to parse PDF:', parseErr);
-          contentToSave = '[Unparseable PDF]';
-        }
-      } else if (isSpreadsheet) {
-        if (docMessage.fileLength > MAX_PDF_SIZE_MB * 1024 * 1024) {
-          console.log(`[noteHandler] Skipping Spreadsheet > ${MAX_PDF_SIZE_MB}MB`);
-          return;
-        }
-
-        const stream = await downloadContentFromMessage(docMessage, 'document');
-        const chunks = [];
-        for await (const chunk of stream) {
-          chunks.push(chunk);
-        }
-        const buffer = Buffer.concat(chunks);
-
-        try {
-          const workbook = xlsx.read(buffer, { type: 'buffer' });
-          let textParts = [];
-          
-          for (const sheetName of workbook.SheetNames) {
-            const sheet = workbook.Sheets[sheetName];
-            const csvText = xlsx.utils.sheet_to_csv(sheet);
-            if (csvText.trim()) {
-              textParts.push(`--- Sheet: ${sheetName} ---\\n${csvText.trim()}`);
-            }
-          }
-          contentToSave = `[Document: ${docMessage.fileName || 'Untitled Spreadsheet'}]\\n` + (textParts.join('\\n\\n') || '[Empty Spreadsheet]');
-        } catch (parseErr) {
-          console.error('[noteHandler] Failed to parse Spreadsheet:', parseErr);
-          contentToSave = '[Unparseable Spreadsheet]';
-        }
-      } else {
-        contentToSave = docMessage.caption || docMessage.fileName || '[Non-PDF Document]';
+      if (doc.mime_type === 'application/pdf' || filename.endsWith('.pdf')) {
+        const parsed = await pdfParse(buffer, { pagerender: customPageRender });
+        const cleanText = parsed.text.replace(/\S{50,}/g, '');
+        contentToSave = `[Document: ${filename}]\n` + (cleanText.trim() || '[Empty PDF]');
+      } else if (filename.endsWith('.xlsx') || filename.endsWith('.xls') || filename.endsWith('.csv')) {
+        const wb = xlsx.read(buffer, { type: 'buffer' });
+        let sheets = [];
+        wb.SheetNames.forEach(n => sheets.push(`--- ${n} ---\n` + xlsx.utils.sheet_to_csv(wb.Sheets[n])));
+        contentToSave = `[Spreadsheet: ${filename}]\n` + sheets.join('\n');
       }
-    } else if (imgMessage) {
-        if (!imgMessage.caption) {
-          console.log('[noteHandler] Skipping image note with no caption (OCR pending).');
-          return;
-        }
-        contentToSave = imgMessage.caption;
-      }
+    }
 
-    // --- Deduplication: skip if identical content was already saved for this chat ---
+    if (!contentToSave || contentToSave.trim().length < 15) return;
+
+    // --- Deduplication: Exact SHA-256 match ---
     const contentHash = crypto.createHash('sha256').update(contentToSave.trim()).digest('hex');
-    const { data: existing } = await supabase
+    const { data: existingNote } = await supabase
       .from('notes')
       .select('id')
       .eq('chat_id', chatId)
       .eq('content_hash', contentHash)
-      .limit(1);
+      .maybeSingle();
 
-    if (existing && existing.length > 0) {
+    if (existingNote) {
       console.log('[noteHandler] Duplicate note detected (exact match) — skipping save.');
-      return;
+      return ctx.reply("Already indexed this note 👍", { reply_to_message_id: msg?.message_id });
     }
 
-    // --- Fuzzy deduplication: skip if a very similar note already exists (Jaccard similarity) ---
+    // --- Fuzzy Deduplication: Jaccard similarity ---
     const { data: recentNotes } = await supabase
       .from('notes')
       .select('content')
@@ -166,39 +126,39 @@ async function handleNote(msg, text, chatId, sock) {
         const score = jaccardSimilaritySets(setA, setB);
         if (score >= JACCARD_THRESHOLD) {
           console.log(`[noteHandler] Near-duplicate note detected (Jaccard: ${score.toFixed(2)}) — skipping save.`);
-          return;
+          return ctx.reply("Already have a very similar note saved 👍", { reply_to_message_id: msg?.message_id });
         }
       }
     }
 
-    // --- Enforce max context length to protect DB and LLM Context Window ---
+    // Truncate massive notes to protect DB and LLM context
     const MAX_TEXT_LENGTH = 75000;
     if (contentToSave.length > MAX_TEXT_LENGTH) {
-      console.log(`[noteHandler] Truncating massive note from ${contentToSave.length} to ${MAX_TEXT_LENGTH} characters.`);
-      contentToSave = contentToSave.substring(0, MAX_TEXT_LENGTH) + '\\n\\n...[Content Truncated due to size limits]';
+      contentToSave = contentToSave.substring(0, MAX_TEXT_LENGTH) + '\n\n...[Content Truncated due to size limits]';
     }
 
     if (contentToSave.length > 20) {
-       const info = await extractSubjectFromText(contentToSave, docMessage?.fileName);
-       subject = info.subject;
-       isPyq = info.is_pyq;
-       year = info.year;
+      const info = await extractSubjectFromText(contentToSave, filename);
+      subject = info.subject;
+      isPyq = info.is_pyq;
+      year = info.year;
     }
 
     if (isPyq) {
       console.log(`[noteHandler] Auto-detected PYQ for ${subject}! Handing off to pyqHandler...`);
-      await sock.sendMessage(chatId, { text: `Looks like this is a past paper for *${subject}*, saving it with the PYQs 👍` }, { quoted: msg });
-      
+      await ctx.reply(`Looks like this is a past paper for *${subject}*, saving it with the PYQs 👍`, {
+        parse_mode: 'Markdown',
+        reply_to_message_id: msg?.message_id
+      });
       const { processPyqText } = require('./pyqHandler');
-      await processPyqText(sock, chatId, subject, year, contentToSave);
-      return;
+      return processPyqText(bot, ctx, subject, year, contentToSave);
     }
 
-    // Embed the note for vector search (null if unavailable)
+    // Embed the note for vector search
     const embedding = await embedText(`${subject}\n${contentToSave}`);
 
     // Save to Supabase
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('notes')
       .insert([
         { chat_id: chatId, subject: subject, content: contentToSave, content_hash: contentHash, embedding: embedding }
@@ -208,6 +168,10 @@ async function handleNote(msg, text, chatId, sock) {
       console.error('[noteHandler] Supabase insert error:', error);
     } else {
       console.log(`[noteHandler] Saved note for subject: ${subject}`);
+      await ctx.reply(`Saved notes for *${subject}* 👍`, {
+        parse_mode: 'Markdown',
+        reply_to_message_id: msg?.message_id
+      });
     }
 
   } catch (error) {
@@ -215,4 +179,4 @@ async function handleNote(msg, text, chatId, sock) {
   }
 }
 
-module.exports = { handleNote };
+module.exports = { handleNote, downloadTelegramFile };

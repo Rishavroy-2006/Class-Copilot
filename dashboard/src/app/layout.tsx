@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Inter, Space_Grotesk } from 'next/font/google';
 import Link from 'next/link';
+import Script from 'next/script';
 import './globals.css';
 import TabsNavigation from '@/components/TabsNavigation';
 
@@ -29,6 +30,7 @@ export default function RootLayout({
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, shrink-to-fit=no" />
         <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+        <Script src="https://telegram.org/js/telegram-web-app.js" strategy="beforeInteractive" />
       </head>
       <body className="font-sans antialiased bg-bg-primary text-text-primary min-h-screen flex flex-col" suppressHydrationWarning>
         <header className="sticky top-0 z-50 w-full border-b border-border-subtle bg-[#050A0E]/85 backdrop-blur-md">

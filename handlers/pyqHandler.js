@@ -1,4 +1,4 @@
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+// handlers/pyqHandler.js
 const pdfParse = require('pdf-parse');
 const supabase = require('../supabaseClient');
 const { fastExtractJson, generatePredictionJson } = require('../llmRouter');
@@ -21,88 +21,101 @@ async function customPageRender(pageData) {
   return text;
 }
 
-async function handlePyq(sock, msg, text, chatId) {
-  const docMessage = msg.message?.documentMessage || msg.message?.documentWithCaptionMessage?.message?.documentMessage;
+async function handlePyq(bot, ctx, text) {
+  const msg = ctx.message;
+  const chatId = String(ctx.chat.id);
+  const doc = msg.document;
 
   // SCENARIO 1: Uploading a PYQ document explicitly
-  if (docMessage) {
-    if (docMessage.mimetype !== 'application/pdf') {
-      await sock.sendMessage(chatId, { text: `Send past papers as a PDF — only PDFs work for PYQs right now.` }, { quoted: msg });
+  if (doc) {
+    const filename = doc.file_name || 'document.pdf';
+    if (doc.mime_type !== 'application/pdf' && !filename.endsWith('.pdf')) {
+      await ctx.reply("Send past papers as a PDF — only PDFs work for PYQs right now.", {
+        reply_to_message_id: msg?.message_id
+      });
       return;
     }
 
-    // 1. Extract subject from the caption
+    const { downloadTelegramFile } = require('./noteHandler');
+    const buffer = await downloadTelegramFile(bot, doc.file_id);
+    let rawText = '';
+    try {
+      const pdfData = await pdfParse(buffer, { pagerender: customPageRender });
+      rawText = pdfData.text.replace(/\S{50,}/g, '').trim();
+    } catch (err) {
+      console.error('[pyqHandler] Failed to parse PDF:', err);
+      await ctx.reply("Couldn't read text from that PDF — might be a scanned image.", {
+        reply_to_message_id: msg?.message_id
+      });
+      return;
+    }
+
+    // Extract subject
     const promptForSubject = `Extract the specific academic course or subject name from this text. Ignore 'PYQ' or commands.
-Text: "${text}"
+Filename: ${filename}
+Caption: "${text}"
+Text: "${rawText.substring(0, 1500)}"
 Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
-    
+
     let subjectInfo = { subject: 'Unknown', year: 'unknown' };
     try {
       subjectInfo = await fastExtractJson(promptForSubject);
-    } catch(e) {
+    } catch (e) {
       console.error('[pyqHandler] Failed to extract subject:', e);
     }
 
     const subject = subjectInfo.subject || 'Unknown';
     const year = subjectInfo.year || 'unknown';
 
-    await sock.sendMessage(chatId, { text: `Checking that *${subject}* paper...` }, { quoted: msg });
+    await ctx.reply(`Checking that *${subject}* paper...`, {
+      parse_mode: 'Markdown',
+      reply_to_message_id: msg?.message_id
+    });
 
-  // 2. Download and parse PDF
-  let rawText = '';
-  try {
-    const stream = await downloadContentFromMessage(docMessage, 'document');
-    const chunks = [];
-    for await (const chunk of stream) {
-      chunks.push(chunk);
-    }
-    const buffer = Buffer.concat(chunks);
-    const pdfData = await pdfParse(buffer, { pagerender: customPageRender });
-    const cleanText = pdfData.text.replace(/\S{50,}/g, '');
-    rawText = cleanText.trim();
-  } catch (err) {
-    console.error('[pyqHandler] Failed to parse PDF:', err);
-    await sock.sendMessage(chatId, { text: `Couldn't read text from that PDF — might be a scanned image.` }, { quoted: msg });
-    return;
-  }
-
-    // 3. Process the extracted text
-    await processPyqText(sock, chatId, subject, year, rawText);
+    await processPyqText(bot, ctx, subject, year, rawText);
     return;
   }
 
   // SCENARIO 2: Asking for a Prediction (No document attached)
+  const clean = text.replace(/^\/predict/i, '').replace(/predict/i, '').trim();
   const promptForSubject = `The user is asking for exam predictions or probable questions. Extract the specific academic course or subject name they want a prediction for. If not mentioned, return "Unknown".
-Text: "${text}"
+Text: "${clean || text}"
 Return JSON in format: {"subject": "Subject Name"}`;
-  
-  let subject = 'Unknown';
-  try {
-    const res = await fastExtractJson(promptForSubject);
-    if (res.subject) subject = res.subject;
-  } catch(e) {}
+
+  let subject = clean || 'Unknown';
+  if (!clean || clean.length < 2) {
+    try {
+      const res = await fastExtractJson(promptForSubject);
+      if (res.subject) subject = res.subject;
+    } catch (e) {}
+  }
 
   if (subject === 'Unknown') {
-    await sock.sendMessage(chatId, { text: `Which subject? Try something like "predict Data Structures"` }, { quoted: msg });
+    await ctx.reply(`Which subject? Try something like "/predict Data Structures"`, {
+      reply_to_message_id: msg?.message_id
+    });
     return;
   }
 
-  await runPredictionForSubject(sock, chatId, subject);
+  await runPredictionForSubject(bot, ctx, chatId, subject);
 }
 
-async function processPyqText(sock, chatId, subject, year, rawText) {
-  // 3. Save to past_papers
+async function processPyqText(bot, ctx, subject, year, rawText) {
+  const chatId = String(ctx.chat.id);
+  const msg = ctx.message;
+
   const { error: insertErr } = await supabase
     .from('past_papers')
     .insert([{ chat_id: chatId, subject, year, raw_text: rawText }]);
 
   if (insertErr) {
     console.error('[pyqHandler] Failed to save paper:', insertErr);
-    await sock.sendMessage(chatId, { text: `Couldn't save that paper right now, try again in a bit.` });
+    await ctx.reply("Couldn't save that paper right now, try again in a bit.", {
+      reply_to_message_id: msg?.message_id
+    });
     return;
   }
 
-  // 4. Fetch all papers for this subject to count them
   const { data: allPapers } = await supabase
     .from('past_papers')
     .select('id')
@@ -111,11 +124,13 @@ async function processPyqText(sock, chatId, subject, year, rawText) {
 
   const count = allPapers ? allPapers.length : 1;
 
-  await sock.sendMessage(chatId, { text: `Saved the *${subject}* paper (${count} total). Say *"predict ${subject}"* whenever you want the important topics.` });
+  await ctx.reply(`Saved the *${subject}* paper (${count} total). Send \`/predict ${subject}\` whenever you want the important topics.`, {
+    parse_mode: 'Markdown',
+    reply_to_message_id: msg?.message_id
+  });
 }
 
-async function runPredictionForSubject(sock, chatId, subject) {
-  // 4. Fetch all papers for this subject
+async function runPredictionForSubject(bot, ctx, chatId, subject) {
   const { data: allPapers, error: fetchErr } = await supabase
     .from('past_papers')
     .select('raw_text, year')
@@ -123,18 +138,24 @@ async function runPredictionForSubject(sock, chatId, subject) {
     .ilike('subject', subject);
 
   if (fetchErr || !allPapers || allPapers.length === 0) {
-    await sock.sendMessage(chatId, { text: `No past papers saved for *${subject}* yet.` });
+    await ctx.reply(`No past papers saved for *${subject}* yet.`, {
+      reply_to_message_id: ctx.message?.message_id
+    });
     return;
   }
 
   if (allPapers.length < 2) {
-    await sock.sendMessage(chatId, { text: `Only have 1 paper for *${subject}* so far — need at least 2 to spot repeat topics.` });
+    await ctx.reply(`Only have 1 paper for *${subject}* so far — need at least 2 to spot repeat topics.`, {
+      reply_to_message_id: ctx.message?.message_id
+    });
     return;
   }
 
-  // 5. Concatenate texts and trigger prediction
-  await sock.sendMessage(chatId, { text: `Checking the ${allPapers.length} *${subject}* papers for repeat topics...` });
-  
+  await ctx.reply(`Checking the ${allPapers.length} *${subject}* papers for repeat topics...`, {
+    parse_mode: 'Markdown',
+    reply_to_message_id: ctx.message?.message_id
+  });
+
   const concatenatedText = allPapers.map(p => `---PAPER (${p.year})---\n${p.raw_text}`).join('\n\n');
   const contextLength = concatenatedText.length;
 
@@ -142,7 +163,7 @@ async function runPredictionForSubject(sock, chatId, subject) {
 Find patterns and predict the highest probability topics that are likely to appear in the next exam based on the frequency in past papers.
   
 PAST PAPERS TEXT:
-${concatenatedText}
+${concatenatedText.substring(0, 50000)}
 
 Return a valid JSON object in the following format exactly:
 {
@@ -160,10 +181,8 @@ Return a valid JSON object in the following format exactly:
 
   try {
     const predictionObj = await generatePredictionJson(predictPrompt, contextLength);
-    
-    // 6. Upsert to predictions table
+
     await supabase.from('predictions').delete().eq('chat_id', chatId).ilike('subject', subject);
-    
     await supabase.from('predictions').insert([{
       chat_id: chatId,
       subject: subject,
@@ -171,12 +190,11 @@ Return a valid JSON object in the following format exactly:
       papers_analyzed: allPapers.length
     }]);
 
-    // 7. Format reply
     let replyText = `From the ${allPapers.length} *${subject}* papers, these topics come up most often:\n\n`;
-    
+
     if (predictionObj.high_probability_topics && predictionObj.high_probability_topics.length > 0) {
       predictionObj.high_probability_topics.slice(0, 5).forEach((t, i) => {
-        replyText += `${i+1}. *${t.topic}* (${t.confidence}, ${t.appears_in_papers}x)\n`;
+        replyText += `${i + 1}. *${t.topic}* (${t.confidence}, ${t.appears_in_papers}x)\n`;
         replyText += `- e.g. _${t.example_question}_\n\n`;
       });
     } else {
@@ -187,11 +205,15 @@ Return a valid JSON object in the following format exactly:
       replyText += `*Tip:* ${predictionObj.notes}`;
     }
 
-    await sock.sendMessage(chatId, { text: replyText.trim() });
-
+    await ctx.reply(replyText.trim(), {
+      parse_mode: 'Markdown',
+      reply_to_message_id: ctx.message?.message_id
+    });
   } catch (err) {
     console.error('[pyqHandler] LLM Prediction failed:', err);
-    await sock.sendMessage(chatId, { text: `Couldn't finish checking those papers right now, try again in a bit.` });
+    await ctx.reply("Couldn't finish checking those papers right now, try again in a bit.", {
+      reply_to_message_id: ctx.message?.message_id
+    });
   }
 }
 
