@@ -1,4 +1,4 @@
-﻿require('dotenv').config({ path: require('path').resolve(__dirname, '../.env'), quiet: true });
+require('dotenv').config({ path: require('path').resolve(__dirname, '../.env'), quiet: true });
 const {
   default: makeWASocket,
   DisconnectReason,
@@ -24,8 +24,11 @@ let isConnected = false;
 async function startBridge() {
   if (isShuttingDown) return;
 
+  const sessionName = process.env.WHATSAPP_SESSION || 'class_copilot_session';
+  console.log(`[WhatsApp] Starting bridge with session: "${sessionName}"`);
+
   // Uses Supabase to store authentication state, allowing sessions to persist across Render restarts
-  const { state, saveCreds } = await useSupabaseAuthState(supabase, 'class_copilot_session');
+  const { state, saveCreds } = await useSupabaseAuthState(supabase, sessionName);
   
   // Fetch the absolute latest WhatsApp Web version to avoid connection blocks
   const { version, isLatest } = await fetchLatestBaileysVersion();
@@ -50,10 +53,20 @@ async function startBridge() {
 
     if (connection === 'close') {
       isConnected = false;
-      const willReconnect = !isShuttingDown &&
-        new Boom(lastDisconnect?.error)?.output?.statusCode !== DisconnectReason.loggedOut;
-      console.log('Connection closed. Reconnecting:', willReconnect);
-      if (willReconnect) startBridge();
+      const statusCode = new Boom(lastDisconnect?.error)?.output?.statusCode;
+      const reasonMsg = lastDisconnect?.error?.message || 'unknown';
+      const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+      const isReplaced = statusCode === DisconnectReason.connectionReplaced;
+      const willReconnect = !isShuttingDown && !isLoggedOut && !isReplaced;
+
+      console.log(`Connection closed (status=${statusCode}, reason="${reasonMsg}"). Reconnecting: ${willReconnect}`);
+      if (isReplaced) {
+        console.warn('⚠️ [WhatsApp] Session replaced (440) — another instance (e.g. Render or another PC) is already running with this same WhatsApp session!');
+      } else if (isLoggedOut) {
+        console.warn('⚠️ [WhatsApp] Device logged out (401). Clear baileys_auth_state in Supabase and scan QR again.');
+      } else if (willReconnect) {
+        setTimeout(() => startBridge(), 3000);
+      }
     } else if (connection === 'open') {
       console.log('✅ Connected to WhatsApp!');
       isConnected = true;

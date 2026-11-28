@@ -204,8 +204,15 @@ server.listen(PORT, async () => {
     await loadAndScheduleExistingDeadlines(bot);
 
     // Start long-polling
-    bot.start();
-    console.log("🚀 Class Copilot Telegram Bot is live and polling!");
+    bot.start({
+      onStart: () => console.log("🚀 Class Copilot Telegram Bot is live and polling!"),
+    }).catch((err) => {
+      if (err?.error_code === 409) {
+        console.error("❌ [Telegram] 409 Conflict — another Telegram bot instance is already polling with this TELEGRAM_BOT_TOKEN!");
+      } else {
+        console.error("❌ [Telegram] Polling error:", err);
+      }
+    });
   } catch (err) {
     console.error("❌ Failed to start Telegram Bot:", err);
   }
