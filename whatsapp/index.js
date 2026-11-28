@@ -7,7 +7,7 @@ const {
 const { Boom } = require('@hapi/boom');
 const qrcode = require('qrcode-terminal');
 const pino = require('pino');
-const { classifyMessage } = require('../classifier');
+const { classifyMessage } = require('./classifier');
 const { handleNote } = require('./handlers/noteHandler');
 const { handleDeadline, loadAndScheduleExistingDeadlines } = require('./handlers/deadlineHandler');
 const { handleQuestion } = require('./handlers/questionHandler');
@@ -63,7 +63,15 @@ async function startBridge() {
       if (isReplaced) {
         console.warn('⚠️ [WhatsApp] Session replaced (440) — another instance (e.g. Render or another PC) is already running with this same WhatsApp session!');
       } else if (isLoggedOut) {
-        console.warn('⚠️ [WhatsApp] Device logged out (401). Clear baileys_auth_state in Supabase and scan QR again.');
+        console.warn(`⚠️ [WhatsApp] Device logged out (401). Clearing "${sessionName}" auth state in Supabase and generating a fresh QR...`);
+        supabase
+          .from('baileys_auth_state')
+          .delete()
+          .eq('session', sessionName)
+          .then(({ error }) => {
+            if (error) console.error('[WhatsApp] Failed to clear auth state:', error);
+            setTimeout(() => startBridge(), 2000);
+          });
       } else if (willReconnect) {
         setTimeout(() => startBridge(), 3000);
       }
@@ -84,6 +92,15 @@ async function startBridge() {
     for (const msg of messages) {
       if (!msg.message) continue; // skip protocol/system messages
       if (msg.key.fromMe) continue; // skip messages sent by this bot's own linked account
+
+      // Unwrap disappearing/ephemeral or view-once wrappers so documents & text are always detected
+      if (msg.message.ephemeralMessage?.message) {
+        msg.message = msg.message.ephemeralMessage.message;
+      } else if (msg.message.viewOnceMessage?.message) {
+        msg.message = msg.message.viewOnceMessage.message;
+      } else if (msg.message.viewOnceMessageV2?.message) {
+        msg.message = msg.message.viewOnceMessageV2.message;
+      }
       
       const botJid = sock.user?.id ? sock.user.id.split(':')[0].split('@')[0] + '@s.whatsapp.net' : null;
       if (botJid && msg.key.participant === botJid) continue; // strictly ignore own messages in groups
@@ -100,6 +117,7 @@ async function startBridge() {
         msg.message.extendedTextMessage?.text ||
         msg.message.imageMessage?.caption ||
         msg.message.documentMessage?.caption ||
+        msg.message.documentWithCaptionMessage?.message?.documentMessage?.caption ||
         msg.message.videoMessage?.caption ||
         '';
 

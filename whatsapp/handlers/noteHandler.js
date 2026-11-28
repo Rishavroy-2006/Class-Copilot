@@ -1,4 +1,4 @@
-﻿const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const pdfParse = require('pdf-parse');
 const xlsx = require('xlsx');
 const crypto = require('crypto');
@@ -69,13 +69,16 @@ async function handleNote(msg, text, chatId, sock) {
   let year = 'unknown';
 
   try {
-    const docMessage = msg.message?.documentMessage;
+    const docMessage =
+      msg.message?.documentMessage ||
+      msg.message?.documentWithCaptionMessage?.message?.documentMessage;
     const imgMessage = msg.message?.imageMessage;
 
     if (docMessage) {
       const isSpreadsheet = docMessage.mimetype?.includes('spreadsheetml') || docMessage.mimetype?.includes('ms-excel') || docMessage.mimetype?.includes('csv') || docMessage.fileName?.endsWith('.xlsx') || docMessage.fileName?.endsWith('.xls') || docMessage.fileName?.endsWith('.csv');
+      const isPdf = docMessage.mimetype === 'application/pdf' || docMessage.fileName?.toLowerCase().endsWith('.pdf');
 
-      if (docMessage.mimetype === 'application/pdf') {
+      if (isPdf) {
         if (docMessage.fileLength > MAX_PDF_SIZE_MB * 1024 * 1024) {
           console.log(`[noteHandler] Skipping PDF > ${MAX_PDF_SIZE_MB}MB`);
           return;

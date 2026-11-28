@@ -3,7 +3,7 @@ require('dotenv').config({ path: require('path').resolve(__dirname, '../.env'), 
 const { Bot } = require('grammy');
 const http = require('http');
 const supabase = require('../supabaseClient');
-const { classifyMessage } = require('../classifier');
+const { classifyMessage } = require('./classifier');
 const { handleNote } = require('./handlers/noteHandler');
 const { handleDeadline, loadAndScheduleExistingDeadlines } = require('./handlers/deadlineHandler');
 const { handleQuestion } = require('./handlers/questionHandler');
