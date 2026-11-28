@@ -7,6 +7,7 @@ const supabase = require('../../supabaseClient');
 const { fastExtractJson, embedText } = require('../../llmRouter');
 const { safeReplyMarkdown } = require('../safeReply');
 const { renderPdfPage, cleanExtractedText } = require('../../textCleaner');
+const { invalidateChatCag } = require('../cagCache');
 
 const JACCARD_THRESHOLD = 0.85; // notes with >85% word overlap are considered duplicates
 
@@ -168,6 +169,7 @@ async function handleNote(bot, ctx, text, chatId) {
       console.error('[noteHandler] Supabase insert error:', error);
     } else {
       console.log(`[noteHandler] Saved note for subject: ${subject}`);
+      invalidateChatCag(chatId);
       await safeReplyMarkdown(ctx, `Saved notes for *${subject}* 👍`, {
         reply_to_message_id: msg?.message_id
       });

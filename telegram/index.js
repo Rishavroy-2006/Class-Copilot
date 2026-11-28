@@ -9,7 +9,9 @@ const { handleDeadline, loadAndScheduleExistingDeadlines } = require('./handlers
 const { handleQuestion } = require('./handlers/questionHandler');
 const { handleSummary } = require('./handlers/summaryHandler');
 const { handlePyq } = require('./handlers/pyqHandler');
+const { safeReplyMarkdown } = require('./safeReply');
 const { warmUpOllama } = require('../llmRouter');
+const { warmAllTelegramCaches, loadAndWarmChatCag, getCagStats } = require('./cagCache');
 
 if (!process.env.TELEGRAM_BOT_TOKEN) {
   console.error('❌ TELEGRAM_BOT_TOKEN is missing in .env!');
@@ -117,6 +119,34 @@ bot.command('summarize', async (ctx) => {
   await handleSummary(bot, ctx, target);
 });
 
+// Command: /cag (Cache-Augmented Generation status & manual re-warm)
+bot.command('cag', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  const arg = (ctx.match || '').trim().toLowerCase();
+
+  if (arg === 'refresh' || arg === 'warm') {
+    await ctx.reply('🔄 Rebuilding & warming Telegram CAG cache...', {
+      reply_to_message_id: ctx.message?.message_id,
+    });
+    await loadAndWarmChatCag(chatId, { warmModel: true });
+  }
+
+  const stats = getCagStats(chatId);
+  const msgText =
+    `⚡ *Telegram CAG Status*\n\n` +
+    `• Mode: *${stats.mode}*\n` +
+    `• Cached Notes: *${stats.noteCount}* | Deadlines: *${stats.deadlineCount}*\n` +
+    `• Corpus Size: *${stats.totalChars.toLocaleString()}* / ${stats.maxChars.toLocaleString()} chars\n` +
+    `• Ollama Context: *${stats.numCtx}*\n` +
+    `• KV Prefix Warmed: *${stats.kvWarmed ? `Yes (${stats.warmMs}ms)` : 'Not yet'}*\n` +
+    `• Hits / Misses / Invalidations: *${stats.metrics.hits}* / *${stats.metrics.misses}* / *${stats.metrics.invalidations}*\n\n` +
+    `_Run \`/cag refresh\` to force rebuild & re-warm._`;
+
+  await safeReplyMarkdown(ctx, msgText, {
+    reply_to_message_id: ctx.message?.message_id,
+  });
+});
+
 // Command: /dashboard (Telegram Mini App)
 bot.command('dashboard', async (ctx) => {
   const dashboardUrl = process.env.NEXT_PUBLIC_DASHBOARD_URL || process.env.WEBAPP_URL || "https://classcopilot.vercel.app";
@@ -208,7 +238,9 @@ server.listen(PORT, async () => {
     bot.start({
       onStart: () => {
         console.log("🚀 Class Copilot Telegram Bot is live and polling!");
-        warmUpOllama();
+        warmAllTelegramCaches().then((warmedCount) => {
+          if (!warmedCount) warmUpOllama();
+        });
       },
     }).catch((err) => {
       if (err?.error_code === 409) {

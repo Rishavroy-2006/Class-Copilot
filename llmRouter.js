@@ -8,6 +8,7 @@ const ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.replace(/\/+$/, '');
 const ollamaModel = process.env.OLLAMA_MODEL || 'qwen2.5:14b';
 const ollamaEmbedModel = process.env.OLLAMA_EMBED_MODEL || 'nomic-embed-text';
 const ollamaDefaultNumCtx = parseInt(process.env.OLLAMA_NUM_CTX || '16384', 10) || 16384;
+const ollamaCagNumCtx = parseInt(process.env.OLLAMA_CAG_NUM_CTX || '24576', 10) || 24576;
 const ollamaKeepAlive = process.env.OLLAMA_KEEP_ALIVE || '30m';
 
 const groq = groqApiKey ? new Groq({ apiKey: groqApiKey }) : null;
@@ -24,23 +25,11 @@ async function warmUpOllama() {
   }
 }
 
-async function callOllama(
-  prompt,
-  { systemPrompt = '', expectJson = false, maxTokens = 900, temperature = 0.1, topP = 0.9, timeoutMs = 60000 } = {}
+async function callOllamaMessages(
+  messages,
+  { expectJson = false, maxTokens = 900, temperature = 0.1, topP = 0.9, timeoutMs = 60000, numCtx = ollamaDefaultNumCtx, allowEmpty = false } = {}
 ) {
   if (!ollamaBaseUrl) throw new Error('Ollama is not configured');
-
-  const combinedLen = (systemPrompt?.length || 0) + prompt.length;
-  // Keep num_ctx stable at ollamaDefaultNumCtx (16384) to avoid KV-cache reallocation;
-  // only scale up (using conservative 1.5 chars/token for CSV/numeric data) if needed.
-  const estimatedTokens = Math.ceil(combinedLen / 1.5) + maxTokens + 512;
-  const numCtx = Math.min(32768, Math.max(ollamaDefaultNumCtx, estimatedTokens));
-
-  const messages = [];
-  if (systemPrompt) {
-    messages.push({ role: 'system', content: systemPrompt });
-  }
-  messages.push({ role: 'user', content: prompt });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -74,13 +63,41 @@ async function callOllama(
     }
 
     const data = await res.json();
-    const content = data?.message?.content?.trim();
-    if (!content) throw new Error('Empty response from Ollama');
-    console.log(`[llmRouter] Ollama ${ollamaModel} completed in ${Date.now() - t0}ms (ctx=${numCtx})`);
-    return content;
+    const content = data?.message?.content?.trim() || '';
+    if (!content && !allowEmpty) throw new Error('Empty response from Ollama');
+    const elapsedMs = Date.now() - t0;
+    console.log(`[llmRouter] Ollama ${ollamaModel} completed in ${elapsedMs}ms (ctx=${numCtx})`);
+    return { content, elapsedMs };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function callOllama(
+  prompt,
+  { systemPrompt = '', expectJson = false, maxTokens = 900, temperature = 0.1, topP = 0.9, timeoutMs = 60000 } = {}
+) {
+  const combinedLen = (systemPrompt?.length || 0) + prompt.length;
+  // Keep num_ctx stable at ollamaDefaultNumCtx (16384) to avoid KV-cache reallocation;
+  // only scale up (using conservative 1.5 chars/token for CSV/numeric data) if needed.
+  const estimatedTokens = Math.ceil(combinedLen / 1.5) + maxTokens + 512;
+  const numCtx = Math.min(32768, Math.max(ollamaDefaultNumCtx, estimatedTokens));
+
+  const messages = [];
+  if (systemPrompt) {
+    messages.push({ role: 'system', content: systemPrompt });
+  }
+  messages.push({ role: 'user', content: prompt });
+
+  const { content } = await callOllamaMessages(messages, {
+    expectJson,
+    maxTokens,
+    temperature,
+    topP,
+    timeoutMs,
+    numCtx,
+  });
+  return content;
 }
 
 async function embedWithOllama(text, task = 'document') {
@@ -327,6 +344,108 @@ async function generateAnswer(prompt, contextLength = 0, systemPrompt = '') {
 }
 
 /**
+ * Build deterministic multi-turn messages for Cache-Augmented Generation (CAG).
+ * Keeping system + <notes> + assistant ack byte-identical allows Ollama to reuse
+ * the exact KV-cache prefix across questions for a chat.
+ */
+function buildCagMessages(systemPrompt, cachedCorpus, userTurn) {
+  const messages = [];
+  if (systemPrompt) {
+    messages.push({ role: 'system', content: systemPrompt });
+  }
+  messages.push(
+    { role: 'user', content: `<notes>\n${cachedCorpus || 'No notes or announcements saved yet.'}\n</notes>` },
+    { role: 'assistant', content: 'Understood. I have all class notes and announcements loaded. Ask your question.' },
+    { role: 'user', content: userTurn }
+  );
+  return messages;
+}
+
+/**
+ * Pre-warm Ollama's KV-cache prefix with the chat's immutable corpus (1-token decode).
+ */
+async function warmCagPrefix({ systemPrompt = '', cachedCorpus = '' } = {}) {
+  if (!ollamaBaseUrl || !cachedCorpus) {
+    return { warmed: false, ms: 0, reason: !ollamaBaseUrl ? 'ollama_unconfigured' : 'empty_corpus' };
+  }
+
+  try {
+    const messages = buildCagMessages(systemPrompt, cachedCorpus, 'Ready?');
+    const { elapsedMs } = await callOllamaMessages(messages, {
+      maxTokens: 1,
+      temperature: 0,
+      topP: 1,
+      timeoutMs: 360000,
+      numCtx: ollamaCagNumCtx,
+      allowEmpty: true,
+    });
+    console.log(`[llmRouter] CAG KV-prefix warmed in ${elapsedMs}ms (${cachedCorpus.length} chars, ctx=${ollamaCagNumCtx})`);
+    return { warmed: true, ms: elapsedMs, numCtx: ollamaCagNumCtx };
+  } catch (err) {
+    console.warn('[llmRouter] CAG KV-prefix warm-up failed:', err.message);
+    return { warmed: false, ms: 0, reason: err.message };
+  }
+}
+
+/**
+ * Telegram CAG Question Answering.
+ * Sends the immutable prefix + new QUESTION turn with locked num_ctx for KV-cache reuse,
+ * falling back to Gemini or Groq if local Ollama fails or is unconfigured.
+ */
+async function generateCagAnswer({ systemPrompt = '', cachedCorpus = '', question = '' } = {}) {
+  const userTurn = `QUESTION:\n${question}`;
+
+  if (ollamaBaseUrl) {
+    console.log(`[llmRouter] Routing Telegram CAG to local Ollama (${ollamaModel}, Corpus: ${cachedCorpus.length} chars, ctx=${ollamaCagNumCtx})`);
+    try {
+      const messages = buildCagMessages(systemPrompt, cachedCorpus, userTurn);
+      const { content } = await callOllamaMessages(messages, {
+        maxTokens: 900,
+        temperature: 0,
+        topP: 1,
+        timeoutMs: 90000,
+        numCtx: ollamaCagNumCtx,
+      });
+      if (content) return content;
+    } catch (err) {
+      console.warn('[llmRouter] Ollama CAG failed, falling back to cloud...', err.message);
+    }
+  }
+
+  const fallbackUserPrompt = `<notes>\n${cachedCorpus || 'No notes or announcements saved yet.'}\n</notes>\n\n${userTurn}`;
+
+  if (ai) {
+    console.log(`[llmRouter] Routing Telegram CAG fallback to Gemini (Corpus: ${cachedCorpus.length} chars)`);
+    try {
+      const geminiConfig = systemPrompt ? { systemInstruction: systemPrompt } : {};
+      const response = await callGemini(fallbackUserPrompt, geminiConfig);
+      const text = response.text?.trim();
+      if (text) return text;
+    } catch (err) {
+      console.warn('[llmRouter] Gemini CAG fallback failed, trying Groq...', err.message);
+    }
+  }
+
+  if (groq) {
+    try {
+      console.log('[llmRouter] Routing Telegram CAG fallback to Groq gpt-oss-120b');
+      const messages = buildCagMessages(systemPrompt, cachedCorpus, userTurn);
+      const completion = await groq.chat.completions.create({
+        model: 'openai/gpt-oss-120b',
+        messages,
+        temperature: 0.2,
+        max_tokens: 900,
+      });
+      return completion.choices[0]?.message?.content;
+    } catch (err) {
+      console.error('[llmRouter] Groq CAG fallback failed:', err.message);
+    }
+  }
+
+  throw new Error('No LLM provider available for CAG.');
+}
+
+/**
  * Text embedding for pgvector storage/search.
  * Uses local Ollama (nomic-embed-text, 768 dims) when OLLAMA_BASE_URL is set,
  * otherwise uses Gemini's embedding model (gemini-embedding-001, 768 dims).
@@ -481,6 +600,10 @@ module.exports = {
   checkPromptGuard,
   fastExtractJson,
   generateAnswer,
+  generateCagAnswer,
+  warmCagPrefix,
+  buildCagMessages,
+  ollamaCagNumCtx,
   generateShortClassification,
   embedText,
   generateSummary,

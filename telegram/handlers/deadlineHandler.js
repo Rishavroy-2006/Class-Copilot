@@ -3,6 +3,7 @@ const schedule = require('node-schedule');
 const supabase = require('../../supabaseClient');
 const { fastExtractJson } = require('../../llmRouter');
 const { safeReplyMarkdown, safeSendMarkdown } = require('../safeReply');
+const { invalidateChatCag } = require('../cagCache');
 
 async function extractDeadlineInfo(text) {
   const today = new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" });
@@ -89,6 +90,8 @@ async function handleDeadline(bot, ctx, text, chatId) {
       if (due_date) {
         scheduleReminder(bot, chatId, due_date, description, deadlineId);
       }
+
+      invalidateChatCag(chatId);
 
       const formattedDate = due_date
         ? new Date(due_date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
