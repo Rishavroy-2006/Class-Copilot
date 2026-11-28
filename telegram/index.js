@@ -136,9 +136,33 @@ bot.command('summarize', async (ctx) => {
   await handleSummary(bot, ctx, target);
 });
 
-// Command: /cag (Ask with CAG, view cache status, or force refresh)
+// Pending two-step /cag prompts (when user taps /cag and Telegram sends it immediately)
+const CAG_PROMPT_TTL_MS = 5 * 60 * 1000;
+const pendingCagQuestions = new Map(); // `${chatId}:${userId}` -> expiresAt
+const cagPromptMsgIds = new Map(); // botMessageId -> expiresAt
+
+function markPendingCagPrompt(chatId, userId, botMessageId) {
+  const expiresAt = Date.now() + CAG_PROMPT_TTL_MS;
+  if (userId) pendingCagQuestions.set(`${chatId}:${userId}`, expiresAt);
+  if (botMessageId) cagPromptMsgIds.set(botMessageId, expiresAt);
+}
+
+function consumePendingCagPrompt(chatId, userId, replyToMessageId) {
+  const now = Date.now();
+  const userKey = userId ? `${chatId}:${userId}` : null;
+  const userExp = userKey ? pendingCagQuestions.get(userKey) : null;
+  const msgExp = replyToMessageId ? cagPromptMsgIds.get(replyToMessageId) : null;
+
+  const matched = Boolean((userExp && userExp > now) || (msgExp && msgExp > now));
+  if (userKey) pendingCagQuestions.delete(userKey);
+  if (replyToMessageId) cagPromptMsgIds.delete(replyToMessageId);
+  return matched;
+}
+
+// Command: /cag (Tap /cag to open ForceReply question box + show status, or /cag <question>)
 bot.command('cag', async (ctx) => {
   const chatId = String(ctx.chat.id);
+  const userId = ctx.from?.id ? String(ctx.from.id) : null;
   const rawArg = (ctx.match || '').trim();
   const arg = rawArg.toLowerCase();
 
@@ -155,19 +179,48 @@ bot.command('cag', async (ctx) => {
   }
 
   const stats = getCagStats(chatId);
-  const msgText =
-    `⚡ *Telegram CAG Status*\n\n` +
-    `• Mode: *${stats.mode}*\n` +
-    `• Cached Notes: *${stats.noteCount}* | Deadlines: *${stats.deadlineCount}*\n` +
-    `• Corpus Size: *${stats.totalChars.toLocaleString()}* / ${stats.maxChars.toLocaleString()} chars\n` +
-    `• Ollama Context: *${stats.numCtx}*\n` +
-    `• KV Prefix Warmed: *${stats.kvWarmed ? `Yes (${stats.warmMs}ms)` : 'Not yet'}*\n` +
-    `• Hits / Misses / Invalidations: *${stats.metrics.hits}* / *${stats.metrics.misses}* / *${stats.metrics.invalidations}*\n\n` +
-    `_Ask with \`/cag <question>\` or run \`/cag refresh\` to re-warm._`;
+  const askPrompt = arg === 'status'
+    ? `_Ask with \`/cag <question>\`, or tap \`/cag\` and reply with your question._`
+    : `💬 *Reply with your question now* (this next message goes straight to CAG):`;
 
-  await safeReplyMarkdown(ctx, msgText, {
+  const msgText =
+    `⚡ *Telegram CAG (${stats.mode})*\n` +
+    `• Cached: *${stats.noteCount}* note(s), *${stats.deadlineCount}* deadline(s) (${stats.totalChars.toLocaleString()} / ${stats.maxChars.toLocaleString()} chars)\n` +
+    `• KV Cache: *${stats.kvWarmed ? `Warm (${stats.warmMs}ms)` : 'Ready on 1st question'}* | Hits: *${stats.metrics.hits}*\n\n` +
+    askPrompt;
+
+  const replyOpts = {
+    reply_to_message_id: ctx.message?.message_id,
+    ...(arg !== 'status'
+      ? {
+          reply_markup: {
+            force_reply: true,
+            selective: true,
+            input_field_placeholder: 'Ask any question from your notes...',
+          },
+        }
+      : {}),
+  };
+
+  const sent = await safeReplyMarkdown(ctx, msgText, replyOpts);
+  if (arg !== 'status') {
+    markPendingCagPrompt(chatId, userId, sent?.message_id);
+  }
+});
+
+// Command: /cag_refresh (One-tap cache rebuild & KV warm-up)
+bot.command('cag_refresh', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  await ctx.reply('🔄 Rebuilding & warming Telegram CAG cache...', {
     reply_to_message_id: ctx.message?.message_id,
   });
+  await loadAndWarmChatCag(chatId, { warmModel: true });
+  const stats = getCagStats(chatId);
+  await safeReplyMarkdown(
+    ctx,
+    `✅ *CAG Refreshed* (${stats.mode}): *${stats.noteCount}* notes, *${stats.deadlineCount}* deadlines, *${stats.totalChars.toLocaleString()}* chars${stats.kvWarmed ? ` (KV warmed in ${stats.warmMs}ms)` : ''}.`,
+    { reply_to_message_id: ctx.message?.message_id }
+  );
 });
 
 // Command: /dashboard (Telegram Mini App)
@@ -196,6 +249,13 @@ bot.on('message', async (ctx) => {
   const isMentioned = botUser ? text.includes(`@${botUser}`) : false;
   const isReplyToBot = msg.reply_to_message?.from?.id === ctx.me?.id;
   const hasDoc = Boolean(msg.document || msg.photo);
+  const userId = ctx.from?.id ? String(ctx.from.id) : null;
+
+  // Check if the user tapped /cag and is now sending their follow-up question
+  if (!hasDoc && text.trim().length > 0 && consumePendingCagPrompt(chatId, userId, msg.reply_to_message?.message_id)) {
+    console.log(`[Class Copilot] ${ctx.from?.first_name || 'User'}: QUESTION via /cag ForceReply`);
+    return handleQuestion(bot, ctx, text, chatId);
+  }
 
   // Check for in-text reply summarization
   if (text.toLowerCase().includes('summarize') && msg.reply_to_message) {
@@ -255,7 +315,8 @@ function isTransientNetworkError(err) {
 let commandsRegistered = false;
 
 const TELEGRAM_COMMANDS = [
-  { command: 'cag', description: 'Ask via CAG (/cag <question>) or view cache status' },
+  { command: 'cag', description: 'Ask a question via CAG (tap to reply) or view cache status' },
+  { command: 'cag_refresh', description: 'Rebuild and re-warm Telegram CAG cache' },
   { command: 'notes', description: 'List saved subjects and notes in this group' },
   { command: 'deadlines', description: 'Show upcoming class deadlines' },
   { command: 'predict', description: 'Predict important exam topics from PYQs' },
