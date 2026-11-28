@@ -1,23 +1,9 @@
 import Groq from 'groq-sdk';
 import { GoogleGenAI } from '@google/genai';
-import fs from 'fs';
-import path from 'path';
+import { getServerEnv } from './serverEnv';
 
-function getEnv(key: string) {
-  if (process.env[key]) return process.env[key];
-  try {
-    const envPath = path.resolve(process.cwd(), '../.env');
-    if (fs.existsSync(envPath)) {
-      const content = fs.readFileSync(envPath, 'utf-8');
-      const match = content.match(new RegExp(`^${key}=(.*)$`, 'm'));
-      if (match) return match[1].trim();
-    }
-  } catch (e) { }
-  return undefined;
-}
-
-const groqApiKey = getEnv('GROQ_API_KEY');
-const geminiApiKey = getEnv('GEMINI_API_KEY');
+const groqApiKey = getServerEnv('GROQ_API_KEY');
+const geminiApiKey = getServerEnv('GEMINI_API_KEY');
 
 const groq = groqApiKey ? new Groq({ apiKey: groqApiKey }) : null;
 const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;

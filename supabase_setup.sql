@@ -101,17 +101,27 @@ alter table public.deadlines enable row level security;
 alter table public.past_papers enable row level security;
 alter table public.predictions enable row level security;
 
--- Create permissive policies for anon users to read (for dashboard display)
--- and for service_role to do everything (backend bot actions)
-create policy "Allow public read access to notes" on public.notes for select using (true);
-create policy "Allow public read access to deadlines" on public.deadlines for select using (true);
-create policy "Allow public read access to past_papers" on public.past_papers for select using (true);
-create policy "Allow public read access to predictions" on public.predictions for select using (true);
+-- Create permissive policies for anon/authenticated users to read (for dashboard display)
+-- and restrict write/full control exclusively to service_role (backend bot & server API routes)
+drop policy if exists "Allow public read access to notes" on public.notes;
+drop policy if exists "Allow public read access to deadlines" on public.deadlines;
+drop policy if exists "Allow public read access to past_papers" on public.past_papers;
+drop policy if exists "Allow public read access to predictions" on public.predictions;
 
-create policy "Allow service_role full control on notes" on public.notes for all using (true);
-create policy "Allow service_role full control on deadlines" on public.deadlines for all using (true);
-create policy "Allow service_role full control on past_papers" on public.past_papers for all using (true);
-create policy "Allow service_role full control on predictions" on public.predictions for all using (true);
+create policy "Allow public read access to notes" on public.notes for select to anon, authenticated using (true);
+create policy "Allow public read access to deadlines" on public.deadlines for select to anon, authenticated using (true);
+create policy "Allow public read access to past_papers" on public.past_papers for select to anon, authenticated using (true);
+create policy "Allow public read access to predictions" on public.predictions for select to anon, authenticated using (true);
+
+drop policy if exists "Allow service_role full control on notes" on public.notes;
+drop policy if exists "Allow service_role full control on deadlines" on public.deadlines;
+drop policy if exists "Allow service_role full control on past_papers" on public.past_papers;
+drop policy if exists "Allow service_role full control on predictions" on public.predictions;
+
+create policy "Allow service_role full control on notes" on public.notes for all to service_role using (true) with check (true);
+create policy "Allow service_role full control on deadlines" on public.deadlines for all to service_role using (true) with check (true);
+create policy "Allow service_role full control on past_papers" on public.past_papers for all to service_role using (true) with check (true);
+create policy "Allow service_role full control on predictions" on public.predictions for all to service_role using (true) with check (true);
 
 -- 6. Create Socratic Challenges Table
 CREATE TABLE if not exists public.challenges (
@@ -130,9 +140,21 @@ CREATE TABLE if not exists public.challenges (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- RLS for challenges
+-- RLS for challenges: strictly restricted to backend server API routes (service_role)
 alter table public.challenges enable row level security;
-create policy "Allow public read access to challenges" on public.challenges for select using (true);
-create policy "Allow public insert access to challenges" on public.challenges for insert with check (true);
-create policy "Allow public update access to challenges" on public.challenges for update using (true);
-create policy "Allow service_role full control on challenges" on public.challenges for all using (true);
+drop policy if exists "Allow public read access to challenges" on public.challenges;
+drop policy if exists "Allow public insert access to challenges" on public.challenges;
+drop policy if exists "Allow public update access to challenges" on public.challenges;
+drop policy if exists "Allow service_role full control on challenges" on public.challenges;
+create policy "Allow service_role full control on challenges" on public.challenges for all to service_role using (true) with check (true);
+
+-- 7. Create Socratic Settings Table (server-controlled strictness)
+CREATE TABLE if not exists public.socratic_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  strictness TEXT NOT NULL DEFAULT 'medium' CHECK (strictness IN ('lenient', 'medium', 'strict')),
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL
+);
+
+alter table public.socratic_settings enable row level security;
+drop policy if exists "Allow service_role full control on socratic_settings" on public.socratic_settings;
+create policy "Allow service_role full control on socratic_settings" on public.socratic_settings for all to service_role using (true) with check (true);

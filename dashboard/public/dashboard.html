@@ -269,8 +269,8 @@
 
     // Escape HTML function
     window.escapeHtml = function(unsafe) {
-      if (!unsafe) return '';
-      return unsafe
+      if (unsafe === null || unsafe === undefined) return '';
+      return String(unsafe)
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -387,7 +387,7 @@
         <div class="glass-panel border-red-500/20 p-8 text-center max-w-lg mx-auto glow-red mt-12 rounded-2xl">
           <div class="text-4xl mb-4">⚠️</div>
           <h3 class="font-display font-bold text-lg text-red-400 mb-2">Connection Error</h3>
-          <p class="text-sm text-text-secondary leading-relaxed mb-6">${errMessage}</p>
+          <p class="text-sm text-text-secondary leading-relaxed mb-6">${escapeHtml(errMessage)}</p>
           <button onclick="loadAllData()" class="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 hover:border-red-500/50 rounded-lg text-xs font-semibold text-red-400 transition-all duration-300">
             Try Reconnecting
           </button>
@@ -691,7 +691,7 @@
         <div class="glass-panel border-red-500/20 p-8 text-center max-w-lg mx-auto glow-red mt-12 rounded-2xl">
           <div class="text-4xl mb-4">⚠️</div>
           <h3 class="font-display font-bold text-lg text-red-400 mb-2">Live Connection Error</h3>
-          <p class="text-sm text-text-secondary leading-relaxed mb-6">${errMessage}</p>
+          <p class="text-sm text-text-secondary leading-relaxed mb-6">${escapeHtml(errMessage)}</p>
           <div class="flex items-center justify-center gap-3">
             <button onclick="loadAllData()" class="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 hover:border-red-500/50 rounded-lg text-xs font-semibold text-red-400 transition-all duration-300">
               Retry DB Connect
@@ -718,6 +718,7 @@
       let html = '';
       Object.entries(grouped).forEach(([subject, subjectNotes]) => {
         const isOpen = openSubjects[subject] !== false;
+        const safeSubject = escapeHtml(subject);
         
         let notesListHtml = '';
         if (isOpen) {
@@ -725,6 +726,7 @@
           subjectNotes.forEach(note => {
             const hasMore = note.content.length > 300;
             const dateFormatted = new Date(note.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            const safeNoteId = escapeHtml(note.id);
 
             notesListHtml += `
               <div class="glass-panel p-5 bg-white/1.5 border border-border-subtle/50 rounded-xl hover:border-wa-green/25 transition-all duration-300 relative">
@@ -735,7 +737,7 @@
                 <p class="text-sm text-text-secondary leading-relaxed whitespace-pre-wrap line-clamp-4 break-words">${escapeHtml(note.content)}</p>
                 ${hasMore ? `
                   <div class="mt-4 pt-3 border-t border-border-subtle/30 flex justify-end">
-                    <button onclick="openNoteModal('${note.id}')" class="text-xs font-bold text-wa-green hover:underline flex items-center gap-1 cursor-pointer">
+                    <button data-note-id="${safeNoteId}" onclick="openNoteModal(this.dataset.noteId)" class="text-xs font-bold text-wa-green hover:underline flex items-center gap-1 cursor-pointer">
                       Read Full Note ↗
                     </button>
                   </div>` : ''}
@@ -746,11 +748,11 @@
 
         html += `
           <div class="glass-panel overflow-hidden border border-border-subtle rounded-2xl">
-            <button onclick="toggleSubject('${subject}')" class="w-full flex items-center justify-between p-5 bg-white/2 hover:bg-white/4 transition-all duration-300 text-left border-b border-border-subtle">
+            <button data-subject="${safeSubject}" onclick="toggleSubject(this.dataset.subject)" class="w-full flex items-center justify-between p-5 bg-white/2 hover:bg-white/4 transition-all duration-300 text-left border-b border-border-subtle">
               <div class="flex items-center gap-3">
                 <div class="w-8 h-8 rounded-lg bg-wa-green/10 flex items-center justify-center text-sm">📁</div>
                 <div>
-                  <h3 class="font-display font-bold text-lg text-text-primary">${subject}</h3>
+                  <h3 class="font-display font-bold text-lg text-text-primary">${safeSubject}</h3>
                   <p class="text-xs text-text-muted mt-0.5">${subjectNotes.length} notes captured</p>
                 </div>
               </div>
@@ -819,7 +821,7 @@
             <div class="flex items-start gap-4">
               <div class="w-10 h-10 rounded-lg flex items-center justify-center text-lg ${diffMs < 0 ? 'bg-white/5' : 'bg-wa-green/10'}">⏰</div>
               <div>
-                <h3 class="font-display font-bold text-base md:text-lg mb-1 leading-snug">${deadline.description}</h3>
+                <h3 class="font-display font-bold text-base md:text-lg mb-1 leading-snug">${escapeHtml(deadline.description)}</h3>
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
                   <span>Due: ${formattedDate}</span>
                   ${diffMs >= 0 ? `
@@ -855,17 +857,17 @@
               <div class="glass-panel p-5 bg-white/1 flex flex-col justify-between border border-border-subtle hover:border-wa-green/20 transition-all duration-300 rounded-xl relative overflow-hidden">
                 <div class="space-y-3">
                   <div class="flex items-start justify-between gap-3">
-                    <h4 class="font-display font-bold text-base text-text-primary leading-snug">${t.topic}</h4>
-                    <span class="text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded border ${badgeStyle}">${t.confidence || 'Medium'} Confidence</span>
+                    <h4 class="font-display font-bold text-base text-text-primary leading-snug">${escapeHtml(t.topic)}</h4>
+                    <span class="text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded border ${badgeStyle}">${escapeHtml(t.confidence || 'Medium')} Confidence</span>
                   </div>
                   <div class="text-xs text-text-muted flex items-center gap-1.5">
                     <span>🔥 Recurring pattern:</span>
-                    <span class="font-semibold text-text-primary">${t.appears_in_papers}x matches</span>
+                    <span class="font-semibold text-text-primary">${escapeHtml(t.appears_in_papers ?? 0)}x matches</span>
                   </div>
                   ${t.example_question ? `
                     <div class="bg-bg-primary/50 border border-border-subtle/30 rounded-lg p-3 relative mt-3">
                       <span class="absolute -top-2 left-3 text-lg leading-none text-wa-green opacity-40 font-serif">“</span>
-                      <p class="text-xs text-text-secondary leading-relaxed pl-3 italic">${t.example_question}</p>
+                      <p class="text-xs text-text-secondary leading-relaxed pl-3 italic">${escapeHtml(t.example_question)}</p>
                     </div>` : ''}
                 </div>
               </div>`;
@@ -877,9 +879,9 @@
         html += `
           <div class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
-              <h2 class="font-display font-bold text-xl text-text-primary">${prediction.subject}</h2>
+              <h2 class="font-display font-bold text-xl text-text-primary">${escapeHtml(prediction.subject)}</h2>
               <span class="text-xs text-text-secondary bg-white/5 border border-border-subtle px-3 py-1 rounded-full">
-                📊 Analyzed ${prediction.papers_analyzed} papers
+                📊 Analyzed ${escapeHtml(prediction.papers_analyzed ?? 0)} papers
               </span>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">

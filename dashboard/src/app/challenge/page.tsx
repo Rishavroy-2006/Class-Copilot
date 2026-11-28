@@ -13,7 +13,8 @@ export default function ChallengePage() {
   const [defense, setDefense] = useState("");
   const [result, setResult] = useState<{ understood: boolean, mastery_score: number, evaluation: string, prior_score: number } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [studentId, setStudentId] = useState("student_123");
+  const [studentId, setStudentId] = useState<string>("");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -125,14 +126,20 @@ export default function ChallengePage() {
   }, []);
 
   useEffect(() => {
-    async function fetchConcepts() {
-      const { data } = await supabase.from('notes').select('id, subject');
+    async function init() {
+      const [{ data }, sessionRes] = await Promise.all([
+        supabase.from('notes').select('id, subject'),
+        fetch('/api/socratic/session').then(r => r.ok ? r.json() : null).catch(() => null),
+      ]);
       if (data) {
         const unique = Array.from(new Map(data.map(item => [item.subject, item])).values());
         setConcepts(unique);
       }
+      if (sessionRes?.studentId) {
+        setStudentId(sessionRes.studentId);
+      }
     }
-    fetchConcepts();
+    init();
   }, []);
 
   // Auto-scroll phone chat
@@ -140,26 +147,46 @@ export default function ChallengePage() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [answer, aiChallenge, defense, result, loading]);
 
+  const handleResetSession = async () => {
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/socratic/session', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to rotate session');
+      setStudentId(data.studentId);
+      setAiChallenge("");
+      setChallengeId(null);
+      setDefense("");
+      setResult(null);
+      setAnswer("");
+    } catch (e: any) {
+      setErrorMsg(e.message || 'Failed to start new session');
+    }
+  };
+
   const handleSubmitAnswer = async () => {
     if (!selectedConcept || !answer) return;
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await fetch('/api/socratic/challenge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentId,
           concept: selectedConcept,
           answer,
           sourceNoteId,
-          strictness: localStorage.getItem('socratic_strictness') || 'medium'
         })
       });
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to generate challenge');
+      }
       setAiChallenge(data.challenge);
       setChallengeId(data.challengeId);
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
+      setErrorMsg(e.message || 'Failed to generate challenge');
     }
     setLoading(false);
   };
@@ -167,6 +194,7 @@ export default function ChallengePage() {
   const handleSubmitDefense = async () => {
     if (!defense || !challengeId) return;
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await fetch('/api/socratic/evaluate', {
         method: 'POST',
@@ -177,9 +205,13 @@ export default function ChallengePage() {
         })
       });
       const data = await res.json();
-      setResult({ ...data, prior_score: data.prior_score || 0 });
-    } catch (e) {
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to evaluate defense');
+      }
+      setResult({ ...data, prior_score: data.prior_score ?? 0 });
+    } catch (e: any) {
       console.error(e);
+      setErrorMsg(e.message || 'Failed to evaluate defense');
     }
     setLoading(false);
   };
@@ -192,10 +224,33 @@ export default function ChallengePage() {
       
       {/* LEFT COLUMN: The original form UI exactly as requested */}
       <div className="flex-1 flex flex-col gap-8 max-w-[800px]">
-        <div className="text-center lg:text-left mb-4">
-          <h1 className="font-display text-4xl font-bold text-text-primary mb-2">Socratic Challenge</h1>
-          <p className="font-sans text-lg text-text-secondary">Defend your understanding. Master the concept.</p>
+        <div className="text-center lg:text-left mb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+          <div>
+            <h1 className="font-display text-4xl font-bold text-text-primary mb-2">Socratic Challenge</h1>
+            <p className="font-sans text-lg text-text-secondary">Defend your understanding. Master the concept.</p>
+          </div>
+          {studentId && (
+            <div className="flex items-center justify-center sm:justify-end gap-2 text-xs text-text-secondary">
+              <span className="px-2.5 py-1 rounded-full bg-bg-secondary border border-border-subtle font-mono">
+                {studentId}
+              </span>
+              <button
+                type="button"
+                onClick={handleResetSession}
+                disabled={loading}
+                className="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-border-subtle text-text-secondary hover:text-text-primary transition-colors disabled:opacity-50"
+              >
+                New Session
+              </button>
+            </div>
+          )}
         </div>
+
+        {errorMsg && (
+          <div className="glass-panel border border-red-500/30 bg-red-500/10 text-red-300 px-4 py-3 rounded-xl text-sm">
+            {errorMsg}
+          </div>
+        )}
 
         <section className="glass-panel p-6 relative overflow-hidden">
           <div className="absolute inset-0 bg-gradient-to-br from-wa-green/5 to-transparent pointer-events-none"></div>

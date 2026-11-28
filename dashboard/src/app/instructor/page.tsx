@@ -1,51 +1,130 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { useState, useEffect, useCallback } from "react";
+
+interface ConceptStat {
+  concept: string;
+  avg: number;
+  attempts: number;
+}
+
+interface ChallengeInteraction {
+  id: number;
+  student_id: string;
+  concept: string;
+  student_answer: string;
+  ai_challenge: string;
+  student_defense: string | null;
+  evaluation: string | null;
+  understood: boolean | null;
+  mastery_score: number | null;
+  created_at: string;
+}
 
 export default function InstructorPage() {
+  const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
+  const [passcodeConfigured, setPasscodeConfigured] = useState(true);
+  const [passcode, setPasscode] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+
   const [strictness, setStrictness] = useState("medium");
-  const [stats, setStats] = useState<any[]>([]);
+  const [stats, setStats] = useState<ConceptStat[]>([]);
+  const [sortBy, setSortBy] = useState<"attempts" | "lowest">("attempts");
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   // Modal State for Concept Interactions
   const [selectedConceptDetails, setSelectedConceptDetails] = useState<string | null>(null);
-  const [interactionDetails, setInteractionDetails] = useState<any[]>([]);
+  const [interactionDetails, setInteractionDetails] = useState<ChallengeInteraction[]>([]);
   const [loadingDetails, setLoadingDetails] = useState(false);
 
-  useEffect(() => {
-    const saved = localStorage.getItem('socratic_strictness');
-    if (saved) setStrictness(saved);
-
-    async function fetchStats() {
-      const { data, error } = await supabase
-        .from('challenges')
-        .select('concept, mastery_score')
-        .not('mastery_score', 'is', null);
-
-      if (data) {
-        const grouped = data.reduce((acc: any, curr) => {
-          if (!acc[curr.concept]) acc[curr.concept] = { total: 0, count: 0 };
-          acc[curr.concept].total += curr.mastery_score;
-          acc[curr.concept].count += 1;
-          return acc;
-        }, {});
-        
-        const arr = Object.keys(grouped).map(k => ({
-          concept: k,
-          avg: Math.round(grouped[k].total / grouped[k].count),
-          attempts: grouped[k].count
-        }));
-        
-        setStats(arr);
+  const fetchStats = useCallback(async () => {
+    try {
+      setStatusError(null);
+      const res = await fetch('/api/instructor/challenges');
+      if (res.status === 401) {
+        setAuthState("unauthenticated");
+        return;
       }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load instructor stats');
+      setStats(data.stats || []);
+      if (data.strictness) setStrictness(data.strictness);
+    } catch (err: any) {
+      setStatusError(err.message || 'Failed to fetch instructor data.');
     }
-    
-    fetchStats();
   }, []);
 
-  const handleStrictnessChange = (val: string) => {
+  useEffect(() => {
+    async function checkAuth() {
+      try {
+        const res = await fetch('/api/instructor/auth');
+        const data = await res.json();
+        setPasscodeConfigured(data.configured !== false);
+        if (data.authenticated) {
+          setAuthState("authenticated");
+          await fetchStats();
+        } else {
+          setAuthState("unauthenticated");
+        }
+      } catch {
+        setAuthState("unauthenticated");
+      }
+    }
+    checkAuth();
+  }, [fetchStats]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passcode) return;
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/instructor/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Authentication failed');
+      }
+      setPasscode("");
+      setAuthState("authenticated");
+      await fetchStats();
+    } catch (err: any) {
+      setAuthError(err.message || 'Invalid passcode');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/instructor/auth', { method: 'DELETE' });
+    setAuthState("unauthenticated");
+    setStats([]);
+  };
+
+  const handleStrictnessChange = async (val: string) => {
+    const prev = strictness;
     setStrictness(val);
-    localStorage.setItem('socratic_strictness', val);
+    setStatusError(null);
+    try {
+      const res = await fetch('/api/instructor/strictness', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ strictness: val }),
+      });
+      if (res.status === 401) {
+        setAuthState("unauthenticated");
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update strictness');
+    } catch (err: any) {
+      setStrictness(prev);
+      setStatusError(err.message || 'Could not update strictness');
+    }
   };
 
   const handleRowClick = async (concept: string) => {
@@ -53,15 +132,19 @@ export default function InstructorPage() {
     setLoadingDetails(true);
     setInteractionDetails([]);
 
-    const { data, error } = await supabase
-      .from('challenges')
-      .select('*')
-      .eq('concept', concept)
-      .not('mastery_score', 'is', null)
-      .order('created_at', { ascending: false });
-
-    if (data) {
-      setInteractionDetails(data);
+    try {
+      const res = await fetch(`/api/instructor/challenges?concept=${encodeURIComponent(concept)}`);
+      if (res.status === 401) {
+        setAuthState("unauthenticated");
+        setSelectedConceptDetails(null);
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && data.interactions) {
+        setInteractionDetails(data.interactions);
+      }
+    } catch (err) {
+      console.error(err);
     }
     setLoadingDetails(false);
   };
@@ -71,9 +154,73 @@ export default function InstructorPage() {
     setInteractionDetails([]);
   };
 
+  if (authState === "checking") {
+    return (
+      <main className="flex-grow pt-24 pb-16 px-6 flex items-center justify-center">
+        <div className="w-10 h-10 border-4 border-wa-green/30 border-t-wa-green rounded-full animate-spin"></div>
+      </main>
+    );
+  }
+
+  if (authState === "unauthenticated") {
+    return (
+      <main className="flex-grow pt-24 pb-16 px-4 flex items-center justify-center animate-fade-in">
+        <form onSubmit={handleLogin} className="glass-panel p-8 max-w-md w-full flex flex-col gap-5 border border-border-subtle">
+          <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-wa-green/15 text-wa-green rounded-md text-[10px] font-bold uppercase tracking-wider mb-3">
+              Protected Access
+            </div>
+            <h1 className="font-display text-2xl font-bold text-text-primary">Instructor Hub Login</h1>
+            <p className="text-sm text-text-secondary mt-1">
+              Enter the instructor passcode to view student mastery analytics and configure AI strictness.
+            </p>
+          </div>
+
+          {!passcodeConfigured && (
+            <div className="p-3 rounded-lg bg-orange-500/10 border border-orange-500/30 text-orange-300 text-xs leading-relaxed">
+              Server setup required: set <code className="font-mono">INSTRUCTOR_PASSCODE</code> in your environment variables to enable instructor login.
+            </div>
+          )}
+
+          {authError && (
+            <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+              {authError}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            <label htmlFor="instructor-passcode" className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
+              Passcode
+            </label>
+            <input
+              id="instructor-passcode"
+              type="password"
+              value={passcode}
+              onChange={(e) => setPasscode(e.target.value)}
+              placeholder="Enter instructor passcode"
+              className="w-full bg-bg-secondary border border-border-subtle text-text-primary rounded-xl px-4 py-3 text-sm focus:ring-1 focus:ring-wa-green focus:border-wa-green outline-none"
+              autoFocus
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={authLoading || !passcode}
+            className="bg-wa-green text-bg-primary font-semibold text-sm py-3 px-6 rounded-xl hover:bg-[#21bd5c] transition-colors disabled:opacity-50"
+          >
+            {authLoading ? 'Verifying...' : 'Unlock Instructor Hub'}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
   const totalChallenges = stats.reduce((acc, curr) => acc + curr.attempts, 0);
   const avgMastery = stats.length > 0 ? Math.round(stats.reduce((acc, curr) => acc + curr.avg, 0) / stats.length) : 0;
   const conceptsNeedingAttention = stats.filter(s => s.avg < 70).length;
+  const sortedStats = [...stats].sort((a, b) =>
+    sortBy === "lowest" ? a.avg - b.avg : b.attempts - a.attempts
+  );
 
   return (
     <main className="flex-grow pt-24 pb-16 px-6 md:px-8 max-w-[1440px] mx-auto w-full flex flex-col gap-8 animate-fade-in relative">
@@ -82,23 +229,37 @@ export default function InstructorPage() {
           <h1 className="font-display text-4xl font-bold text-text-primary mb-2">Instructor Hub</h1>
           <p className="font-sans text-md text-text-secondary">Monitor student progress and AI challenge metrics.</p>
         </div>
-        <div className="glass-panel rounded-full p-1 flex items-center gap-1">
-          <span className="font-sans text-xs font-semibold text-text-secondary pl-3 pr-2 uppercase tracking-wider">AI Challenge Strictness:</span>
-          {['lenient', 'medium', 'strict'].map(level => (
-            <button
-              key={level}
-              onClick={() => handleStrictnessChange(level)}
-              className={`capitalize px-4 py-1.5 rounded-full font-sans text-sm font-semibold transition-all ${
-                strictness === level 
-                  ? 'bg-wa-green text-bg-primary shadow-lg shadow-wa-green/20' 
-                  : 'text-text-secondary hover:text-text-primary'
-              }`}
-            >
-              {level}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="glass-panel rounded-full p-1 flex items-center gap-1">
+            <span className="font-sans text-xs font-semibold text-text-secondary pl-3 pr-2 uppercase tracking-wider">AI Challenge Strictness:</span>
+            {['lenient', 'medium', 'strict'].map(level => (
+              <button
+                key={level}
+                onClick={() => handleStrictnessChange(level)}
+                className={`capitalize px-4 py-1.5 rounded-full font-sans text-sm font-semibold transition-all ${
+                  strictness === level 
+                    ? 'bg-wa-green text-bg-primary shadow-lg shadow-wa-green/20' 
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                {level}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={handleLogout}
+            className="text-xs font-semibold text-text-secondary hover:text-red-400 border border-border-subtle hover:border-red-400/30 px-3.5 py-2 rounded-full transition-colors"
+          >
+            Lock Hub
+          </button>
         </div>
       </header>
+
+      {statusError && (
+        <div className="glass-panel border border-red-500/30 bg-red-500/10 text-red-300 px-4 py-3 rounded-xl text-sm">
+          {statusError}
+        </div>
+      )}
 
       <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="glass-panel rounded-2xl p-6 flex flex-col gap-2">
@@ -140,15 +301,19 @@ export default function InstructorPage() {
           <h2 className="font-display text-2xl font-bold text-text-primary">Concept Analysis</h2>
           <div className="flex items-center gap-2">
             <span className="font-sans text-xs font-semibold text-text-secondary">Sort by:</span>
-            <select className="bg-bg-secondary border border-border-subtle rounded-lg text-text-primary font-sans text-sm py-1.5 pl-3 pr-8 focus:border-wa-green focus:ring-1 focus:ring-wa-green outline-none">
-              <option>Most attempts</option>
-              <option>Lowest score</option>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "attempts" | "lowest")}
+              className="bg-bg-secondary border border-border-subtle rounded-lg text-text-primary font-sans text-sm py-1.5 pl-3 pr-8 focus:border-wa-green focus:ring-1 focus:ring-wa-green outline-none"
+            >
+              <option value="attempts">Most attempts</option>
+              <option value="lowest">Lowest score</option>
             </select>
           </div>
         </div>
         
         <div className="overflow-x-auto">
-          {stats.length === 0 ? (
+          {sortedStats.length === 0 ? (
             <p className="text-text-muted italic py-8 text-center">No challenge data available yet.</p>
           ) : (
             <table className="w-full text-left border-collapse">
@@ -161,7 +326,7 @@ export default function InstructorPage() {
                 </tr>
               </thead>
               <tbody className="font-sans text-md">
-                {stats.sort((a,b) => b.attempts - a.attempts).map((s, i) => (
+                {sortedStats.map((s, i) => (
                   <tr 
                     key={i} 
                     onClick={() => handleRowClick(s.concept)}
