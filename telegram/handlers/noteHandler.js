@@ -1,10 +1,10 @@
-// handlers/noteHandler.js
+﻿// handlers/noteHandler.js
 const pdfParse = require('pdf-parse');
 const xlsx = require('xlsx');
 const crypto = require('crypto');
 const axios = require('axios');
-const supabase = require('../supabaseClient');
-const { fastExtractJson, embedText } = require('../llmRouter');
+const supabase = require('../../supabaseClient');
+const { fastExtractJson, embedText } = require('../../llmRouter');
 
 const JACCARD_THRESHOLD = 0.85; // notes with >85% word overlap are considered duplicates
 
@@ -107,8 +107,8 @@ async function handleNote(bot, ctx, text, chatId) {
       .maybeSingle();
 
     if (existingNote) {
-      console.log('[noteHandler] Duplicate note detected (exact match) — skipping save.');
-      return ctx.reply("Already indexed this note 👍", { reply_to_message_id: msg?.message_id });
+      console.log('[noteHandler] Duplicate note detected (exact match) â€” skipping save.');
+      return ctx.reply("Already indexed this note ðŸ‘", { reply_to_message_id: msg?.message_id });
     }
 
     // --- Fuzzy Deduplication: Jaccard similarity ---
@@ -125,8 +125,8 @@ async function handleNote(bot, ctx, text, chatId) {
         const setB = tokenizeText(note.content);
         const score = jaccardSimilaritySets(setA, setB);
         if (score >= JACCARD_THRESHOLD) {
-          console.log(`[noteHandler] Near-duplicate note detected (Jaccard: ${score.toFixed(2)}) — skipping save.`);
-          return ctx.reply("Already have a very similar note saved 👍", { reply_to_message_id: msg?.message_id });
+          console.log(`[noteHandler] Near-duplicate note detected (Jaccard: ${score.toFixed(2)}) â€” skipping save.`);
+          return ctx.reply("Already have a very similar note saved ðŸ‘", { reply_to_message_id: msg?.message_id });
         }
       }
     }
@@ -146,7 +146,7 @@ async function handleNote(bot, ctx, text, chatId) {
 
     if (isPyq) {
       console.log(`[noteHandler] Auto-detected PYQ for ${subject}! Handing off to pyqHandler...`);
-      await ctx.reply(`Looks like this is a past paper for *${subject}*, saving it with the PYQs 👍`, {
+      await ctx.reply(`Looks like this is a past paper for *${subject}*, saving it with the PYQs ðŸ‘`, {
         parse_mode: 'Markdown',
         reply_to_message_id: msg?.message_id
       });
@@ -168,7 +168,7 @@ async function handleNote(bot, ctx, text, chatId) {
       console.error('[noteHandler] Supabase insert error:', error);
     } else {
       console.log(`[noteHandler] Saved note for subject: ${subject}`);
-      await ctx.reply(`Saved notes for *${subject}* 👍`, {
+      await ctx.reply(`Saved notes for *${subject}* ðŸ‘`, {
         parse_mode: 'Markdown',
         reply_to_message_id: msg?.message_id
       });

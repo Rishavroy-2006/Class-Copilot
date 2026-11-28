@@ -1,7 +1,7 @@
-// handlers/pyqHandler.js
+﻿// handlers/pyqHandler.js
 const pdfParse = require('pdf-parse');
-const supabase = require('../supabaseClient');
-const { fastExtractJson, generatePredictionJson } = require('../llmRouter');
+const supabase = require('../../supabaseClient');
+const { fastExtractJson, generatePredictionJson } = require('../../llmRouter');
 
 async function customPageRender(pageData) {
   const render_options = {
@@ -30,7 +30,7 @@ async function handlePyq(bot, ctx, text) {
   if (doc) {
     const filename = doc.file_name || 'document.pdf';
     if (doc.mime_type !== 'application/pdf' && !filename.endsWith('.pdf')) {
-      await ctx.reply("Send past papers as a PDF — only PDFs work for PYQs right now.", {
+      await ctx.reply("Send past papers as a PDF â€” only PDFs work for PYQs right now.", {
         reply_to_message_id: msg?.message_id
       });
       return;
@@ -44,7 +44,7 @@ async function handlePyq(bot, ctx, text) {
       rawText = pdfData.text.replace(/\S{50,}/g, '').trim();
     } catch (err) {
       console.error('[pyqHandler] Failed to parse PDF:', err);
-      await ctx.reply("Couldn't read text from that PDF — might be a scanned image.", {
+      await ctx.reply("Couldn't read text from that PDF â€” might be a scanned image.", {
         reply_to_message_id: msg?.message_id
       });
       return;
@@ -145,7 +145,7 @@ async function runPredictionForSubject(bot, ctx, chatId, subject) {
   }
 
   if (allPapers.length < 2) {
-    await ctx.reply(`Only have 1 paper for *${subject}* so far — need at least 2 to spot repeat topics.`, {
+    await ctx.reply(`Only have 1 paper for *${subject}* so far â€” need at least 2 to spot repeat topics.`, {
       reply_to_message_id: ctx.message?.message_id
     });
     return;

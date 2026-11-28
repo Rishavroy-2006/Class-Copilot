@@ -1,16 +1,24 @@
-// handlers/questionHandler.js
-const supabase = require('../supabaseClient');
-const { checkPromptGuard, generateAnswer, embedText } = require('../llmRouter');
+﻿const supabase = require('../../supabaseClient');
+const { checkPromptGuard, generateAnswer, embedText } = require('../../llmRouter');
 
-// --- Per-chat rate limiting ---
+// --- Per-chat rate limiting ---------------------------------------------
+// Prevents one spammer from burning the LLM quota (and getting the bot's
+// number flagged). In-memory is fine: worst case a restart resets cooldowns.
 const ANSWER_COOLDOWN_MS = 10 * 1000; // max 1 answer per chat per 10s
-const lastAnsweredAt = new Map();
+const lastAnsweredAt = new Map(); // chatId -> timestamp
 
 function isRateLimited(chatId) {
   const last = lastAnsweredAt.get(chatId) || 0;
   return Date.now() - last < ANSWER_COOLDOWN_MS;
 }
 
+// --- Context retrieval ---------------------------------------------------
+
+/**
+ * Vector search over stored notes via the match_notes RPC (pgvector).
+ * Returns null if embedding or the RPC is unavailable so the caller can
+ * fall back to recency-based retrieval.
+ */
 async function fetchNotesByVector(chatId, questionText) {
   const embedding = await embedText(questionText);
   if (!embedding) return null;
@@ -51,38 +59,44 @@ function formatTimeAgo(dateStr) {
   return 'just now';
 }
 
-function formatChatReply(text) {
+function formatForWhatsApp(text) {
   return text
     .trim()
     .replace(/^["']|["']$/g, '')
-    // Convert markdown headings (### Title) to bold
+    // Convert markdown headings (e.g. ### Title) to WhatsApp *bold*
     .replace(/^#{1,6}\s+(.+)$/gm, '*$1*')
-    // Convert markdown **bold** to single *bold*
+    // Convert markdown **bold** to WhatsApp *bold*
     .replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
-    // Convert bullets to clean dashes
+    // Convert markdown bullet `* item` or `• item` to `- item`
     .replace(/^[\t ]*[*•]\s+/gm, '- ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
-async function handleQuestion(bot, ctx, text, chatId) {
-  // Strip @mention tags so they don't bleed into LLM prompt
-  const cleanText = text.replace(/@\w+/g, '').trim();
+async function handleQuestion(sock, msg, text, chatId) {
+  // Strip @mention tags (e.g. @139234266640490) so they don't
+  // bleed into the LLM prompt or appear in the bot's reply.
+  const cleanText = text.replace(/@\d+/g, '').trim();
 
   if (isRateLimited(chatId)) {
-    console.log(`[questionHandler] Rate limited in ${chatId}`);
-    return ctx.reply("Wait a few secs, sending too fast 😅", { reply_to_message_id: ctx.message?.message_id });
+    console.log(`[questionHandler] Rate limited, skipping question in ${chatId}`);
+    await sock.sendMessage(chatId, { 
+      text: `Wait a few secs, sending too fast 😅` 
+    }, { quoted: msg });
+    return;
   }
 
-  // --- Troll Shield ---
+  // --- TROLL SHIELD (PROMPT GUARD via llmRouter) ---
   const { isTroll, score } = await checkPromptGuard(cleanText);
   if (isTroll) {
-    console.log(`[questionHandler] Troll Shield (Score: ${score.toFixed(3)}) activated: "${cleanText}"`);
-    lastAnsweredAt.set(chatId, Date.now());
-    return ctx.reply("Haha nice try, ask something from class or notes only 😉", { reply_to_message_id: ctx.message?.message_id });
+    console.log(`[questionHandler] Troll Shield (Score: ${score.toFixed(3)}) activated for: "${cleanText}"`);
+    lastAnsweredAt.set(chatId, Date.now()); // troll replies count against the cooldown too
+    await sock.sendMessage(chatId, { text: `Haha nice try, ask something from class or notes only 😉` }, { quoted: msg });
+    return;
   }
+  // --------------------
 
-  // Fetch context from Supabase
+  // Fetch recent deadlines and semantically relevant notes for this group
   let contextText = '';
   try {
     const { data: deadlines } = await supabase
@@ -92,6 +106,7 @@ async function handleQuestion(bot, ctx, text, chatId) {
       .order('id', { ascending: false })
       .limit(5);
 
+    // Prefer vector search; fall back to the 5 most recent notes
     const notes = (await fetchNotesByVector(chatId, cleanText)) || (await fetchNotesByRecency(chatId));
 
     if (deadlines && deadlines.length > 0) {
@@ -103,20 +118,18 @@ async function handleQuestion(bot, ctx, text, chatId) {
       contextText += '\nStored Group Notes/Documents:\n' +
         notes.map(n => `- [${n.subject}] (Source: ${n.subject}, shared ${formatTimeAgo(n.created_at)}):\n  "${n.content.substring(0, 6000)}..."`).join('\n\n');
     }
-
-    console.log(`[questionHandler] Context built: ${deadlines?.length || 0} deadline(s), ${notes?.length || 0} note(s), total chars: ${contextText.length}`);
   } catch (err) {
     console.error('[questionHandler] Error fetching context from Supabase:', err);
   }
 
-  const prompt = `You are replying inside a college class group chat, as a helpful classmate who happens to have all the shared notes.
+  const prompt = `You are replying inside a college class WhatsApp group, as a helpful classmate who happens to have all the shared notes.
 
 HOW TO WRITE:
 - Sound like a real classmate texting: short, direct, casual, and polite. Match the language/vibe of the question (English, Hinglish, or Bengali-English mix).
 - Answer the actual question right in the first line. No greeting, no "Here are...", no "Based on the notes", no "I hope this helps", no sign-off.
 - Never mention "context", "notes provided", "database", "Class Copilot", or that you are an AI.
-- Formatting: *bold* with single asterisks, "-" for lists. NEVER use **double asterisks**, markdown # headers, "* " bullets, or tables.
-- Keep it compact and natural like a chat message (ideally <= 5-8 lines unless they ask for a full list; for lists, group items cleanly).
+- WhatsApp formatting ONLY: *bold* with single asterisks, "-" for lists. NEVER use **double asterisks**, markdown # headers, "* " bullets, or tables.
+- Keep it compact and natural like a WhatsApp message (ideally <= 5-8 lines unless they ask for a full list; for lists, group items cleanly instead of repeating labels like "(Stream: ...)" on every heading).
 - Use at most one emoji, and only if it fits naturally (often none is better).
 - If the notes don't have the answer, say so casually in one line (matching their language, e.g. "Didn't find anything on this in the shared notes, did someone send it?"). Do not guess.
 - You may optionally put the source name in brackets at the end if helpful, like "(from: filename)", only when citing actual notes.
@@ -138,29 +151,16 @@ ${cleanText}
 REPLY:`;
 
   try {
-    const rawAnswer = await generateAnswer(prompt, contextText.length);
-    console.log(`[questionHandler] generateAnswer returned: "${String(rawAnswer).substring(0, 80)}..." (length: ${rawAnswer?.length})`);
+    let answer = await generateAnswer(prompt, contextText.length);
 
-    if (rawAnswer && rawAnswer.trim().length > 0) {
-      const formatted = formatChatReply(rawAnswer);
+    if (answer) {
+      const formattedAnswer = formatForWhatsApp(answer);
       lastAnsweredAt.set(chatId, Date.now());
-      await ctx.reply(formatted, {
-        parse_mode: 'Markdown',
-        reply_to_message_id: ctx.message?.message_id
-      });
+      await sock.sendMessage(chatId, { text: formattedAnswer }, { quoted: msg });
       console.log('[questionHandler] Successfully replied to question.');
-    } else {
-      // generateAnswer returned empty — LLM produced no visible output
-      console.error('[questionHandler] generateAnswer returned empty/null — LLM output was empty!');
-      await ctx.reply("Hmm, couldn't get a good answer right now. Try asking again 🙏", {
-        reply_to_message_id: ctx.message?.message_id
-      });
     }
-  } catch (err) {
-    console.error('[questionHandler] Failed to answer question:', err);
-    await ctx.reply("Couldn't pull that up right now, ask again in a sec.", {
-      reply_to_message_id: ctx.message?.message_id
-    });
+  } catch (error) {
+    console.error('[questionHandler] Failed to generate answer:', error);
   }
 }
 

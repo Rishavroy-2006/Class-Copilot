@@ -1,11 +1,11 @@
-// handlers/summaryHandler.js
-const { generateSummary } = require('../llmRouter');
+﻿// handlers/summaryHandler.js
+const { generateSummary } = require('../../llmRouter');
 
 async function handleSummary(bot, ctx, targetText) {
   try {
     console.log(`[summaryHandler] Generating summary for text length: ${targetText.length}`);
 
-    try { await ctx.react('📝'); } catch (_) {}
+    try { await ctx.react('ðŸ“'); } catch (_) {}
 
     const summary = await generateSummary(targetText);
 

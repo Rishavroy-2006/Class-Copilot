@@ -9,6 +9,9 @@
   },
   "scripts": {
     "start": "node index.js",
+    "start:whatsapp": "node whatsapp/index.js",
+    "start:telegram": "node telegram/index.js",
+    "start:both": "node index.js",
     "test": "node --test"
   },
   "keywords": [
