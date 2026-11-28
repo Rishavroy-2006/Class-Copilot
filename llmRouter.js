@@ -4,9 +4,102 @@ const { GoogleGenAI } = require('@google/genai');
 
 const groqApiKey = process.env.GROQ_API_KEY;
 const geminiApiKey = process.env.GEMINI_API_KEY;
+const ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.replace(/\/+$/, '');
+const ollamaModel = process.env.OLLAMA_MODEL || 'qwen2.5:14b';
+const ollamaEmbedModel = process.env.OLLAMA_EMBED_MODEL || 'nomic-embed-text';
+const ollamaDefaultNumCtx = parseInt(process.env.OLLAMA_NUM_CTX || '16384', 10) || 16384;
+const ollamaKeepAlive = process.env.OLLAMA_KEEP_ALIVE || '15m';
 
 const groq = groqApiKey ? new Groq({ apiKey: groqApiKey }) : null;
 const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
+
+async function callOllama(
+  prompt,
+  { expectJson = false, maxTokens = 900, temperature = 0.1, topP = 0.9, timeoutMs = 60000 } = {}
+) {
+  if (!ollamaBaseUrl) throw new Error('Ollama is not configured');
+
+  // Keep num_ctx stable at ollamaDefaultNumCtx (16384) to avoid KV-cache reallocation;
+  // only scale up (using conservative 1.5 chars/token for CSV/numeric data) if needed.
+  const estimatedTokens = Math.ceil(prompt.length / 1.5) + maxTokens + 512;
+  const numCtx = Math.min(32768, Math.max(ollamaDefaultNumCtx, estimatedTokens));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${ollamaBaseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: ollamaModel,
+        messages: [{ role: 'user', content: prompt }],
+        stream: false,
+        keep_alive: ollamaKeepAlive,
+        ...(expectJson ? { format: 'json' } : {}),
+        options: {
+          temperature,
+          top_p: topP,
+          repeat_penalty: 1.15,
+          repeat_last_n: 128,
+          num_ctx: numCtx,
+          num_predict: maxTokens,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
+    }
+
+    const data = await res.json();
+    const content = data?.message?.content?.trim();
+    if (!content) throw new Error('Empty response from Ollama');
+    return content;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function embedWithOllama(text, task = 'document') {
+  if (!ollamaBaseUrl) return null;
+
+  // Nomic Embed performs best with task prefixes (search_query vs search_document)
+  const prefix = task === 'query' ? 'search_query: ' : 'search_document: ';
+  const normalized = text.startsWith('search_query: ') || text.startsWith('search_document: ')
+    ? text
+    : `${prefix}${text}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const res = await fetch(`${ollamaBaseUrl}/api/embed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: ollamaEmbedModel,
+        input: normalized.substring(0, 8000),
+        keep_alive: ollamaKeepAlive,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+
+    const data = await res.json();
+    return data?.embeddings?.[0] || null;
+  } catch (err) {
+    console.warn(`[llmRouter] Ollama embedding (${ollamaEmbedModel}) failed: ${err.message}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Check text using Prompt Guard (Groq) or return safe default
@@ -70,11 +163,61 @@ function parseJsonSafe(raw) {
 }
 
 /**
+ * Short single-word message classification helper
+ * Primary: local Ollama -> Groq gpt-oss-20b -> Gemini Flash Lite
+ */
+async function generateShortClassification(prompt) {
+  if (ollamaBaseUrl) {
+    try {
+      return await callOllama(prompt, { maxTokens: 12, temperature: 0, timeoutMs: 15000 });
+    } catch (err) {
+      console.warn('[llmRouter] Ollama classification failed, falling back to cloud:', err.message);
+    }
+  }
+
+  if (groq) {
+    try {
+      const completion = await groq.chat.completions.create({
+        model: 'openai/gpt-oss-20b',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0,
+        max_tokens: 20,
+      });
+      const raw = completion.choices[0]?.message?.content?.trim();
+      if (raw) return raw;
+    } catch (err) {
+      console.warn('[llmRouter] Groq gpt-oss-20b classification failed, trying Gemini...', err.message);
+    }
+  }
+
+  if (ai) {
+    const response = await callGemini(prompt, { temperature: 0, maxOutputTokens: 10 });
+    return response.text;
+  }
+
+  throw new Error('No LLM provider available for classification.');
+}
+
+/**
  * Fast JSON extraction (subject, deadline dates)
- * Primary: Groq openai/gpt-oss-120b
- * Fallback: Gemini Flash Lite
+ * Primary: local Ollama -> Groq openai/gpt-oss-120b -> Gemini Flash Lite
  */
 async function fastExtractJson(prompt) {
+  if (ollamaBaseUrl) {
+    try {
+      console.log(`[llmRouter] Routing JSON extraction to local Ollama (${ollamaModel})`);
+      const raw = await callOllama(prompt + '\nReturn ONLY a valid JSON object.', {
+        expectJson: true,
+        maxTokens: 400,
+        temperature: 0,
+        timeoutMs: 45000,
+      });
+      return parseJsonSafe(raw);
+    } catch (err) {
+      console.warn('[llmRouter] Ollama JSON extraction failed, trying cloud fallback...', err.message);
+    }
+  }
+
   if (groq) {
     try {
       const completion = await groq.chat.completions.create({
@@ -85,7 +228,7 @@ async function fastExtractJson(prompt) {
       });
       return JSON.parse(completion.choices[0]?.message?.content);
     } catch (err) {
-      console.warn('[llmRouter] Groq 8B JSON extraction failed, trying Gemini fallback...', err.message);
+      console.warn('[llmRouter] Groq JSON extraction failed, trying Gemini fallback...', err.message);
     }
   }
 
@@ -104,14 +247,25 @@ async function fastExtractJson(prompt) {
 /**
  * RAG Question Answering
  * Priority Logic:
- * - Always try Gemini first (not a reasoning model → no empty output bug, great context window)
- * - Groq gpt-oss-20b as fallback (non-reasoning, works within token budget)
- * - Groq gpt-oss-120b as last resort (reasoning model — may output empty on short prompts)
+ * - If OLLAMA_BASE_URL is configured -> local Ollama first
+ * - Cloud fallback: Gemini first -> Groq gpt-oss-20b -> Groq gpt-oss-120b
  */
 async function generateAnswer(prompt, contextLength = 0) {
-  // Always prefer Gemini for RAG answers — it's not a reasoning model and handles
-  // any context length well. gpt-oss-120b is a reasoning model and may produce
-  // empty content when chain-of-thought tokens exhaust the budget.
+  if (ollamaBaseUrl) {
+    console.log(`[llmRouter] Routing to local Ollama (${ollamaModel}, Context Length: ${contextLength})`);
+    try {
+      const text = await callOllama(prompt, {
+        maxTokens: 900,
+        temperature: 0,
+        topP: 1,
+        timeoutMs: 90000,
+      });
+      if (text) return text;
+    } catch (err) {
+      console.warn('[llmRouter] Ollama failed for RAG, falling back to cloud...', err.message);
+    }
+  }
+
   if (ai) {
     console.log(`[llmRouter] Routing to Gemini for RAG answer (Context Length: ${contextLength})`);
     try {
@@ -124,7 +278,6 @@ async function generateAnswer(prompt, contextLength = 0) {
     }
   }
 
-  // Fallback: Groq gpt-oss-20b (non-reasoning, predictable output)
   if (groq) {
     console.log(`[llmRouter] Fallback to Groq gpt-oss-20b (Context Length: ${contextLength})`);
     try {
@@ -141,7 +294,6 @@ async function generateAnswer(prompt, contextLength = 0) {
       console.warn('[llmRouter] gpt-oss-20b failed, trying 120B last resort...', err.message);
     }
 
-    // Last resort: gpt-oss-120b with high token budget (reasoning model — needs room)
     try {
       console.log('[llmRouter] Last resort: Groq gpt-oss-120b');
       return await callGroq120B(prompt);
@@ -155,20 +307,28 @@ async function generateAnswer(prompt, contextLength = 0) {
 
 /**
  * Text embedding for pgvector storage/search.
- * Uses Gemini's embedding model (free tier). Returns a 768-dim vector,
- * or null if no Gemini key is configured / the call fails — callers must
- * degrade gracefully (e.g. fall back to recency-based context).
+ * Uses local Ollama (nomic-embed-text, 768 dims) when OLLAMA_BASE_URL is set,
+ * otherwise uses Gemini's embedding model (gemini-embedding-001, 768 dims).
  */
 const EMBEDDING_MODEL = 'gemini-embedding-001';
 const EMBEDDING_DIMS = 768;
 
-async function embedText(text) {
+async function embedText(text, task = 'document') {
+  if (ollamaBaseUrl) {
+    const localVec = await embedWithOllama(text, task);
+    if (localVec && localVec.length === EMBEDDING_DIMS) {
+      return localVec;
+    }
+    console.warn('[llmRouter] Local embedding unavailable; skipping Gemini fallback to avoid mixing vector spaces.');
+    return null;
+  }
+
   if (!ai) return null;
 
   try {
     const response = await ai.models.embedContent({
       model: EMBEDDING_MODEL,
-      contents: text.substring(0, 8000), // stay well under the embedding token limit
+      contents: text.substring(0, 8000),
       config: { outputDimensionality: EMBEDDING_DIMS },
     });
     return response.embeddings?.[0]?.values || null;
@@ -201,9 +361,24 @@ async function callGroq120BJson(prompt) {
 
 /**
  * Predict PYQ Json
- * Mirrors the generateAnswer failover architecture for robust JSON extraction.
+ * Primary: local Ollama -> Gemini/Groq failover
  */
 async function generatePredictionJson(prompt, contextLength = 0) {
+  if (ollamaBaseUrl) {
+    console.log(`[llmRouter] Routing PYQ Prediction to local Ollama (${ollamaModel}, Context Length: ${contextLength})`);
+    try {
+      const raw = await callOllama(prompt, {
+        expectJson: true,
+        maxTokens: 1200,
+        temperature: 0.1,
+        timeoutMs: 120000,
+      });
+      return parseJsonSafe(raw);
+    } catch (err) {
+      console.warn('[llmRouter] Ollama prediction failed, falling back to cloud...', err.message);
+    }
+  }
+
   const preferGemini = contextLength > 4000 || !groq;
 
   if (preferGemini && ai) {
@@ -251,19 +426,25 @@ ${text}
 
 Reply ONLY with the bullet points:`;
 
-  // Prefer Gemini for summaries — gpt-oss-120b is a reasoning model that
-  // may exhaust its max_tokens on chain-of-thought before producing visible output.
+  if (ollamaBaseUrl) {
+    try {
+      const summary = await callOllama(prompt, { maxTokens: 600, temperature: 0.2, timeoutMs: 60000 });
+      if (summary) return summary;
+    } catch (err) {
+      console.warn('[llmRouter] Ollama summary failed, falling back to cloud:', err.message);
+    }
+  }
+
   if (ai) {
     try {
       const response = await callGemini(prompt);
-      const text = response.text?.trim();
-      if (text) return text;
+      const summary = response.text?.trim();
+      if (summary) return summary;
     } catch (err) {
       console.warn('[llmRouter] Gemini summary failed, falling back to Groq:', err.message);
     }
   }
 
-  // Fallback to Groq gpt-oss-20b (non-reasoning, predictable output)
   if (groq) {
     try {
       const completion = await groq.chat.completions.create({
@@ -285,6 +466,7 @@ module.exports = {
   checkPromptGuard,
   fastExtractJson,
   generateAnswer,
+  generateShortClassification,
   embedText,
   generateSummary,
   generatePredictionJson

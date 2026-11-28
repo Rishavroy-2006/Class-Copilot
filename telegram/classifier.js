@@ -5,13 +5,9 @@
  */
 
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env'), quiet: true });
-const Groq = require('groq-sdk');
-const { GoogleGenAI } = require('@google/genai');
+const { generateShortClassification } = require('../llmRouter');
 
 const CATEGORIES = ['NOTE', 'DEADLINE', 'QUESTION', 'NOISE', 'PYQ'];
-
-const groq = process.env.GROQ_API_KEY ? new Groq({ apiKey: process.env.GROQ_API_KEY }) : null;
-const ai = process.env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }) : null;
 
 // ---------------------------------------------------------------------------
 // Patterns (shared with whatsapp classifier)
@@ -116,38 +112,16 @@ Message: ${text}
 
 Reply with only the single category word.`;
 
-  if (groq) {
-    try {
-      const completion = await groq.chat.completions.create({
-        model: 'openai/gpt-oss-20b',
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0,
-        max_tokens: 20,
-      });
-      const raw = completion.choices[0]?.message?.content?.trim().toUpperCase();
-      if (raw) {
-        const match = CATEGORIES.find(c => raw.includes(c));
-        if (match) return match;
-      }
-    } catch (err) {
-      console.warn('[tg-classifier] Groq failed, trying Gemini...', err.message);
+  try {
+    const raw = (await generateShortClassification(prompt))?.trim().toUpperCase();
+    if (raw) {
+      const match = CATEGORIES.find(c => raw.includes(c));
+      if (match) return match;
     }
+  } catch (err) {
+    console.warn('[tg-classifier] Classification failed, defaulting to NOISE:', err.message);
   }
 
-  if (ai) {
-    for (const model of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash']) {
-      try {
-        const response = await ai.models.generateContent({ model, contents: prompt, config: { temperature: 0, maxOutputTokens: 10 } });
-        const raw = response.text?.trim().toUpperCase();
-        const match = CATEGORIES.find(c => raw?.includes(c));
-        if (match) return match;
-      } catch (err) {
-        console.warn(`[tg-classifier] Gemini ${model} failed: ${err.message}`);
-      }
-    }
-  }
-
-  console.warn('[tg-classifier] All LLMs failed, defaulting to NOISE');
   return 'NOISE';
 }
 
