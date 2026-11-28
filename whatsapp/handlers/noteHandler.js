@@ -38,7 +38,7 @@ function jaccardSimilaritySets(setA, setB) {
 }
 
 async function extractSubjectFromText(text, filename = '') {
-  const fileContext = filename ? `Filename: ${filename}\\n` : '';
+  const fileContext = filename ? `Filename: ${filename}\n` : '';
   const prompt = `Analyze the following text.
 1. Determine the specific academic course or subject name (e.g., Data Structures, Operating Systems, Cryptography). Do not use broad category names like "Computer Science" if a specific course name is present.
 2. If the text appears to be a list of names, volunteers, or administrative data without a clear academic subject, categorize it based on the filename or label it "General List".
@@ -121,10 +121,10 @@ async function handleNote(msg, text, chatId, sock) {
             const sheet = workbook.Sheets[sheetName];
             const csvText = xlsx.utils.sheet_to_csv(sheet);
             if (csvText.trim()) {
-              textParts.push(`--- Sheet: ${sheetName} ---\\n${csvText.trim()}`);
+              textParts.push(`--- Sheet: ${sheetName} ---\n${csvText.trim()}`);
             }
           }
-          contentToSave = `[Document: ${docMessage.fileName || 'Untitled Spreadsheet'}]\\n` + (textParts.join('\\n\\n') || '[Empty Spreadsheet]');
+          contentToSave = `[Document: ${docMessage.fileName || 'Untitled Spreadsheet'}]\n` + (textParts.join('\n\n') || '[Empty Spreadsheet]');
         } catch (parseErr) {
           console.error('[noteHandler] Failed to parse Spreadsheet:', parseErr);
           contentToSave = '[Unparseable Spreadsheet]';
@@ -178,7 +178,7 @@ async function handleNote(msg, text, chatId, sock) {
     const MAX_TEXT_LENGTH = 75000;
     if (contentToSave.length > MAX_TEXT_LENGTH) {
       console.log(`[noteHandler] Truncating massive note from ${contentToSave.length} to ${MAX_TEXT_LENGTH} characters.`);
-      contentToSave = contentToSave.substring(0, MAX_TEXT_LENGTH) + '\\n\\n...[Content Truncated due to size limits]';
+      contentToSave = contentToSave.substring(0, MAX_TEXT_LENGTH) + '\n\n...[Content Truncated due to size limits]';
     }
 
     if (contentToSave.length > 20) {

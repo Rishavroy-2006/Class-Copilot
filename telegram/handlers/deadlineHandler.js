@@ -1,7 +1,8 @@
-﻿// handlers/deadlineHandler.js
+// handlers/deadlineHandler.js
 const schedule = require('node-schedule');
 const supabase = require('../../supabaseClient');
 const { fastExtractJson } = require('../../llmRouter');
+const { safeReplyMarkdown, safeSendMarkdown } = require('../safeReply');
 
 async function extractDeadlineInfo(text) {
   const today = new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" });
@@ -53,7 +54,7 @@ function scheduleReminder(bot, chatId, dueDateStr, description, deadlineId) {
   } else if (dueDate > new Date()) {
     console.log(`[deadlineHandler] Reminder time already passed, firing immediately for: ${description}`);
     try {
-      bot.api.sendMessage(chatId, `Quick reminder â€” *${description}* is coming up soon â°`, {
+      bot.api.sendMessage(chatId, `Quick reminder — *${description}* is coming up soon â°`, {
         parse_mode: 'Markdown'
       }).then(async () => {
         if (deadlineId) {
@@ -97,7 +98,7 @@ async function handleDeadline(bot, ctx, text, chatId) {
         ? new Date(due_date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
         : 'soon';
 
-      await ctx.reply(`Got it â€” added deadline for *${description}* (${formattedDate}) â°`, {
+      await ctx.reply(`Got it — added deadline for *${description}* (${formattedDate}) â°`, {
         parse_mode: 'Markdown',
         reply_to_message_id: ctx.message?.message_id
       });

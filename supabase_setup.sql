@@ -81,7 +81,7 @@ as $$
 begin
   return query
   select
-    notes.id,
+    notes.id::bigint,
     notes.subject,
     notes.content,
     notes.created_at,

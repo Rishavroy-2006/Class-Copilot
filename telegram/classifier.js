@@ -135,7 +135,7 @@ Reply with only the single category word.`;
   }
 
   if (ai) {
-    for (const model of ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']) {
+    for (const model of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash']) {
       try {
         const response = await ai.models.generateContent({ model, contents: prompt, config: { temperature: 0, maxOutputTokens: 10 } });
         const raw = response.text?.trim().toUpperCase();

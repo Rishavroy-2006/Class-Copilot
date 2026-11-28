@@ -1,7 +1,8 @@
-﻿// handlers/pyqHandler.js
+// handlers/pyqHandler.js
 const pdfParse = require('pdf-parse');
 const supabase = require('../../supabaseClient');
 const { fastExtractJson, generatePredictionJson } = require('../../llmRouter');
+const { safeReplyMarkdown } = require('../safeReply');
 
 async function customPageRender(pageData) {
   const render_options = {
@@ -30,7 +31,7 @@ async function handlePyq(bot, ctx, text) {
   if (doc) {
     const filename = doc.file_name || 'document.pdf';
     if (doc.mime_type !== 'application/pdf' && !filename.endsWith('.pdf')) {
-      await ctx.reply("Send past papers as a PDF â€” only PDFs work for PYQs right now.", {
+      await ctx.reply("Send past papers as a PDF — only PDFs work for PYQs right now.", {
         reply_to_message_id: msg?.message_id
       });
       return;
@@ -44,7 +45,7 @@ async function handlePyq(bot, ctx, text) {
       rawText = pdfData.text.replace(/\S{50,}/g, '').trim();
     } catch (err) {
       console.error('[pyqHandler] Failed to parse PDF:', err);
-      await ctx.reply("Couldn't read text from that PDF â€” might be a scanned image.", {
+      await ctx.reply("Couldn't read text from that PDF — might be a scanned image.", {
         reply_to_message_id: msg?.message_id
       });
       return;
@@ -67,8 +68,7 @@ Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
     const subject = subjectInfo.subject || 'Unknown';
     const year = subjectInfo.year || 'unknown';
 
-    await ctx.reply(`Checking that *${subject}* paper...`, {
-      parse_mode: 'Markdown',
+    await safeReplyMarkdown(ctx, `Checking that *${subject}* paper...`, {
       reply_to_message_id: msg?.message_id
     });
 
@@ -124,8 +124,7 @@ async function processPyqText(bot, ctx, subject, year, rawText) {
 
   const count = allPapers ? allPapers.length : 1;
 
-  await ctx.reply(`Saved the *${subject}* paper (${count} total). Send \`/predict ${subject}\` whenever you want the important topics.`, {
-    parse_mode: 'Markdown',
+  await safeReplyMarkdown(ctx, `Saved the *${subject}* paper (${count} total). Send \`/predict ${subject}\` whenever you want the important topics.`, {
     reply_to_message_id: msg?.message_id
   });
 }
@@ -145,14 +144,13 @@ async function runPredictionForSubject(bot, ctx, chatId, subject) {
   }
 
   if (allPapers.length < 2) {
-    await ctx.reply(`Only have 1 paper for *${subject}* so far â€” need at least 2 to spot repeat topics.`, {
+    await safeReplyMarkdown(ctx, `Only have 1 paper for *${subject}* so far — need at least 2 to spot repeat topics.`, {
       reply_to_message_id: ctx.message?.message_id
     });
     return;
   }
 
-  await ctx.reply(`Checking the ${allPapers.length} *${subject}* papers for repeat topics...`, {
-    parse_mode: 'Markdown',
+  await safeReplyMarkdown(ctx, `Checking the ${allPapers.length} *${subject}* papers for repeat topics...`, {
     reply_to_message_id: ctx.message?.message_id
   });
 
@@ -205,8 +203,7 @@ Return a valid JSON object in the following format exactly:
       replyText += `*Tip:* ${predictionObj.notes}`;
     }
 
-    await ctx.reply(replyText.trim(), {
-      parse_mode: 'Markdown',
+    await safeReplyMarkdown(ctx, replyText.trim(), {
       reply_to_message_id: ctx.message?.message_id
     });
   } catch (err) {

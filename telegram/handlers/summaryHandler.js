@@ -1,17 +1,17 @@
-﻿// handlers/summaryHandler.js
+// handlers/summaryHandler.js
 const { generateSummary } = require('../../llmRouter');
+const { safeReplyMarkdown } = require('../safeReply');
 
 async function handleSummary(bot, ctx, targetText) {
   try {
     console.log(`[summaryHandler] Generating summary for text length: ${targetText.length}`);
 
-    try { await ctx.react('ðŸ“'); } catch (_) {}
+    try { await ctx.react('📝'); } catch (_) {}
 
     const summary = await generateSummary(targetText);
 
     const replyText = `*Summary:*\n\n${summary}`;
-    await ctx.reply(replyText, {
-      parse_mode: 'Markdown',
+    await safeReplyMarkdown(ctx, replyText, {
       reply_to_message_id: ctx.message?.message_id
     });
 

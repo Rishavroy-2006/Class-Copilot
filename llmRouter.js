@@ -35,9 +35,8 @@ async function checkPromptGuard(text) {
 async function callGemini(contents, config = {}) {
   const models = [
     'gemini-3.5-flash-lite',  // fastest & most available — start here
-    'gemini-2.5-flash-lite',  // reliable fallback
-    'gemini-2.5-flash',       // larger fallback for complex prompts
-    'gemini-3.5-flash',       // last resort
+    'gemini-3.1-flash-lite',  // reliable fallback
+    'gemini-3.5-flash',       // larger fallback for complex prompts
   ];
 
   let lastError;
@@ -57,6 +56,17 @@ async function callGemini(contents, config = {}) {
   }
 
   throw new Error(`All Gemini models failed. Last error: ${lastError?.message}`);
+}
+
+function parseJsonSafe(raw) {
+  if (typeof raw !== 'string') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    const match = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (match) return JSON.parse(match[1]);
+    throw e;
+  }
 }
 
 /**
@@ -82,7 +92,7 @@ async function fastExtractJson(prompt) {
   if (ai) {
     try {
       const response = await callGemini(prompt + '\nReturn ONLY a valid JSON object.', { responseMimeType: 'application/json' });
-      return JSON.parse(response.text);
+      return parseJsonSafe(response.text);
     } catch (err) {
       console.error('[llmRouter] Gemini JSON extraction failed:', err.message);
     }
@@ -200,12 +210,12 @@ async function generatePredictionJson(prompt, contextLength = 0) {
     console.log(`[llmRouter] Routing PYQ Prediction to Gemini (Context Length: ${contextLength})`);
     try {
       const response = await callGemini(prompt, { responseMimeType: 'application/json' });
-      return JSON.parse(response.text);
+      return parseJsonSafe(response.text);
     } catch (err) {
       console.warn('[llmRouter] Gemini prediction failed entirely, attempting failover to Groq 120B...', err.message);
       if (groq) {
         const text = await callGroq120BJson(prompt);
-        return JSON.parse(text);
+        return parseJsonSafe(text);
       }
       throw err;
     }
@@ -215,12 +225,12 @@ async function generatePredictionJson(prompt, contextLength = 0) {
     console.log(`[llmRouter] Routing PYQ Prediction to Groq 120B (Context Length: ${contextLength})`);
     try {
       const text = await callGroq120BJson(prompt);
-      return JSON.parse(text);
+      return parseJsonSafe(text);
     } catch (err) {
       console.warn('[llmRouter] Groq 120B prediction failed/rate-limited, attempting failover to Gemini...', err.message);
       if (ai) {
         const response = await callGemini(prompt, { responseMimeType: 'application/json' });
-        return JSON.parse(response.text);
+        return parseJsonSafe(response.text);
       }
       throw err;
     }

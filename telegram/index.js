@@ -180,7 +180,7 @@ bot.catch((err) => {
 });
 
 // Health Check Server & Bot Initialization
-const PORT = process.env.TELEGRAM_PORT || 10001;
+const PORT = process.env.TELEGRAM_PORT || process.env.PORT || 10001;
 let ctxMeUsername = 'ClassCopilotBot';
 
 const server = http.createServer((req, res) => {

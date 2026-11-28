@@ -11,8 +11,9 @@ const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 async function callGemini(contents: string, config: any = {}) {
   if (!ai) throw new Error('Gemini API key not configured');
   const models = [
-    'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash',
   ];
 
   let lastError;

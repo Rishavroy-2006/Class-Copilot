@@ -1,6 +1,7 @@
-﻿// handlers/questionHandler.js
+// handlers/questionHandler.js
 const supabase = require('../../supabaseClient');
 const { checkPromptGuard, generateAnswer, embedText } = require('../../llmRouter');
+const { safeReplyMarkdown } = require('../safeReply');
 
 // --- Per-chat rate limiting ---
 const ANSWER_COOLDOWN_MS = 10 * 1000; // max 1 answer per chat per 10s
@@ -60,7 +61,7 @@ function formatChatReply(text) {
     // Convert markdown **bold** to single *bold*
     .replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
     // Convert bullets to clean dashes
-    .replace(/^[\t ]*[*â€¢]\s+/gm, '- ')
+    .replace(/^[\t ]*[*•]\s+/gm, '- ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -71,7 +72,7 @@ async function handleQuestion(bot, ctx, text, chatId) {
 
   if (isRateLimited(chatId)) {
     console.log(`[questionHandler] Rate limited in ${chatId}`);
-    return ctx.reply("Wait a few secs, sending too fast ðŸ˜…", { reply_to_message_id: ctx.message?.message_id });
+    return ctx.reply("Wait a few secs, sending too fast 😅", { reply_to_message_id: ctx.message?.message_id });
   }
 
   // --- Troll Shield ---
@@ -79,7 +80,7 @@ async function handleQuestion(bot, ctx, text, chatId) {
   if (isTroll) {
     console.log(`[questionHandler] Troll Shield (Score: ${score.toFixed(3)}) activated: "${cleanText}"`);
     lastAnsweredAt.set(chatId, Date.now());
-    return ctx.reply("Haha nice try, ask something from class or notes only ðŸ˜‰", { reply_to_message_id: ctx.message?.message_id });
+    return ctx.reply("Haha nice try, ask something from class or notes only 😉", { reply_to_message_id: ctx.message?.message_id });
   }
 
   // Fetch context from Supabase
@@ -144,15 +145,14 @@ REPLY:`;
     if (rawAnswer && rawAnswer.trim().length > 0) {
       const formatted = formatChatReply(rawAnswer);
       lastAnsweredAt.set(chatId, Date.now());
-      await ctx.reply(formatted, {
-        parse_mode: 'Markdown',
+      await safeReplyMarkdown(ctx, formatted, {
         reply_to_message_id: ctx.message?.message_id
       });
       console.log('[questionHandler] Successfully replied to question.');
     } else {
-      // generateAnswer returned empty â€” LLM produced no visible output
-      console.error('[questionHandler] generateAnswer returned empty/null â€” LLM output was empty!');
-      await ctx.reply("Hmm, couldn't get a good answer right now. Try asking again ðŸ™", {
+      // generateAnswer returned empty — LLM produced no visible output
+      console.error('[questionHandler] generateAnswer returned empty/null — LLM output was empty!');
+      await ctx.reply("Hmm, couldn't get a good answer right now. Try asking again 🙏", {
         reply_to_message_id: ctx.message?.message_id
       });
     }
