@@ -152,16 +152,13 @@ npm run dev
 
 | Command | Who Can Use | Purpose |
 |---|---|---|
-| `/ask` or `/cag` | Any member | Opens a ForceReply box or answers `/ask <question>` via CAG |
+| `/ask` | Any member | Opens a ForceReply box or answers `/ask <question>` via CAG |
 | `/save` | Any member | Indexes a replied message, inline note, or PDF/XLSX attachment after PII scrubbing |
-| `/deadline` | Any member | Parses assignment or exam deadlines and schedules a 24h reminder |
 | `/notes` | Any member | Lists all saved subjects and note counts for the current group |
-| `/deadlines` | Any member | Lists upcoming IST deadlines sorted chronologically |
+| `/deadlines` | Any member | Views upcoming IST deadlines, or adds a new one via `/deadlines <text>` or reply |
 | `/predict` | Any member | Analyzes uploaded past papers (PYQs) for recurring exam topics |
-| `/summarize` | Any member | Summarizes any replied message into concise bullet points |
-| `/privacy` | Admin toggle / All view | Switches AI routing (`cloud_only`, `cloud_fallback`, `local_only`), capture mode, and PII scrubbing |
-| `/forget_mine` | Any member | Permanently deletes only notes personally uploaded by that member |
-| `/forget` | Group Admin | Two-step confirmation wipe of all notes, deadlines, PYQs, and predictions for the group |
+| `/privacy` | All view / Admin toggle | Switches AI routing (`cloud_only`, `cloud_fallback`, `local_only`), capture mode, and PII scrubbing |
+| `/forget` | Member / Admin | Opens erasure menu to delete your own uploaded notes or wipe all group data |
 | `/dashboard` | Any member | Opens group-verified Telegram Mini App dashboard or standalone `/demo` |
 
 ### Web Dashboard & API Security Endpoints

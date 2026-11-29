@@ -92,9 +92,28 @@ bot.use(async (ctx, next) => {
   return next();
 });
 
-// Command: /deadlines
-bot.command('deadlines', async (ctx) => {
+// Command: /deadlines (view upcoming deadlines, or "/deadlines <text>" / reply to add one)
+async function handleDeadlinesCommand(ctx) {
   const chatId = String(ctx.chat.id);
+  const msg = ctx.message;
+  const rawArg = (ctx.match || '').trim();
+
+  // If user replied "/deadlines" to an announcement or passed deadline text ("/deadlines OS due Friday 5pm")
+  if (msg?.reply_to_message) {
+    const targetText = msg.reply_to_message.text || msg.reply_to_message.caption || rawArg || '';
+    if (targetText.trim().length > 3 && !/^list$/i.test(rawArg)) {
+      try { await ctx.react('⏰'); } catch (_) {}
+      return handleDeadline(bot, ctx, targetText, chatId);
+    }
+  }
+  if (rawArg && !/^(list|view|show)$/i.test(rawArg)) {
+    const cleanText = rawArg.replace(/^add\s+/i, '').trim();
+    if (cleanText.length >= 4) {
+      try { await ctx.react('⏰'); } catch (_) {}
+      return handleDeadline(bot, ctx, cleanText, chatId);
+    }
+  }
+
   const now = new Date().toISOString();
   const { data: deadlines, error } = await supabase
     .from('deadlines')
@@ -104,7 +123,11 @@ bot.command('deadlines', async (ctx) => {
     .order('due_date', { ascending: true });
 
   if (error || !deadlines || deadlines.length === 0) {
-    return ctx.reply("No upcoming deadlines for this group right now 🎉", { reply_to_message_id: ctx.message?.message_id });
+    return safeReplyMarkdown(
+      ctx,
+      'No upcoming deadlines for this group right now 🎉\n\n_Add one anytime with `/deadlines OS Assignment due 5 Dec 5pm` or reply `/deadlines` to an announcement._',
+      { reply_to_message_id: msg?.message_id }
+    );
   }
 
   let out = "📅 *Upcoming Deadlines:*\n\n";
@@ -116,9 +139,12 @@ bot.command('deadlines', async (ctx) => {
     });
     out += `${i + 1}. *${d.description}*\n⏰ Due: \`${formatted} IST\`\n\n`;
   });
+  out += '_Tip: Reply `/deadlines` to any announcement to schedule a reminder._';
 
-  await ctx.reply(out.trim(), { parse_mode: 'Markdown', reply_to_message_id: ctx.message?.message_id });
-});
+  await safeReplyMarkdown(ctx, out.trim(), { reply_to_message_id: msg?.message_id });
+}
+
+bot.command('deadlines', handleDeadlinesCommand);
 
 // Command: /notes
 bot.command('notes', async (ctx) => {
@@ -202,8 +228,11 @@ function consumePendingActionPrompt(chatId, userId, replyToMessageId) {
 }
 
 async function isGroupAdmin(ctx, chatId, userId) {
-  if (!userId) return false;
   if (ctx.chat?.type !== 'group' && ctx.chat?.type !== 'supergroup') return true;
+  // Support Anonymous Group Admins & channel-linked group admins
+  if (ctx.sender_chat && String(ctx.sender_chat.id) === String(chatId)) return true;
+  if (userId === 1087968824) return true; // Telegram GroupAnonymousBot
+  if (!userId) return false;
   try {
     const admins = await ctx.api.getChatAdministrators(chatId);
     return admins.some((a) => a.user.id === userId);
@@ -213,12 +242,28 @@ async function isGroupAdmin(ctx, chatId, userId) {
   }
 }
 
-function formatPrivacySummary(settings) {
+async function safeEditMarkdown(ctx, text, extra = {}) {
+  try {
+    return await ctx.editMessageText(text, { parse_mode: 'Markdown', ...extra });
+  } catch (err) {
+    const msg = String(err?.message || err?.description || '');
+    if (/message is not modified/i.test(msg)) {
+      return null;
+    }
+    if (/can't parse entities|parse/i.test(msg)) {
+      const { parse_mode, ...plainExtra } = extra;
+      return await ctx.editMessageText(text, plainExtra);
+    }
+    throw err;
+  }
+}
+
+function formatPrivacySummary(settings, isAdmin = false) {
   const aiLabel =
     settings.llm_privacy_mode === 'local_only'
       ? '🔒 Strict Local Only (Fail-Closed, Zero Cloud)'
       : settings.llm_privacy_mode === 'cloud_fallback'
-      ? '⚡ Hybrid (Local Ollama → Cloud Fallback)'
+      ? '⚡ Hybrid (Local Ollama -> Cloud Fallback)'
       : '☁️ Cloud AI (Always-On for Mobile)';
 
   const captureLabel =
@@ -228,13 +273,17 @@ function formatPrivacySummary(settings) {
 
   const piiLabel = settings.pii_redaction ? '🧹 ON (Auto-scrub phones, emails, IDs, secrets)' : '⚠️ OFF';
 
+  const footer = isAdmin
+    ? 'Tap buttons below to update group privacy settings. Use /forget to erase your own notes or wipe group data.'
+    : 'View-only (only group admins can change these controls). Run /forget anytime to erase your own uploads.';
+
   return (
     `🔐 *Group Privacy & AI Controls*\n\n` +
     `• *AI Routing:* ${aiLabel}\n` +
     `• *Chat Visibility:* ${captureLabel}\n` +
     `• *PII Redaction:* ${piiLabel}\n` +
     `• *Auto-Expiry:* ${settings.retention_days} days\n\n` +
-    `_Admins can toggle settings below. Run \`/forget_mine\` to erase your own notes, or \`/forget\` for full group wipe._`
+    footer
   );
 }
 
@@ -401,19 +450,36 @@ bot.command('deadline', async (ctx) => {
   markPendingActionPrompt(chatId, userId, sent?.message_id, 'deadline');
 });
 
-// Command: /privacy — Admin privacy & capture controls
+// Command: /privacy — Group privacy & capture controls (everyone views; admins toggle)
 bot.command('privacy', async (ctx) => {
   const chatId = String(ctx.chat.id);
-  const settings = await getGroupSettings(chatId, { bypassCache: true });
-  const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+  try {
+    const settings = await getGroupSettings(chatId, { bypassCache: true });
+    const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
 
-  await safeReplyMarkdown(ctx, formatPrivacySummary(settings), {
-    reply_to_message_id: ctx.message?.message_id,
-    ...(isAdmin ? { reply_markup: buildPrivacyKeyboard(chatId, settings) } : {}),
-  });
+    await safeReplyMarkdown(ctx, formatPrivacySummary(settings, isAdmin), {
+      reply_to_message_id: ctx.message?.message_id,
+      ...(isAdmin ? { reply_markup: buildPrivacyKeyboard(chatId, settings) } : {}),
+    });
+  } catch (err) {
+    console.error('[privacy] Command error:', err);
+    await ctx.reply('⚠️ Could not load group privacy settings right now. Please try again.', {
+      reply_to_message_id: ctx.message?.message_id,
+    });
+  }
 });
 
-// Command: /cag_refresh (One-tap cache rebuild & optional KV warm-up)
+async function deleteUploaderNotes(chatId, userId) {
+  const uploaderHash = hashUploaderId(chatId, userId);
+  return supabase
+    .from('notes')
+    .delete()
+    .eq('chat_id', chatId)
+    .eq('uploader_hash', uploaderHash)
+    .select('id');
+}
+
+// Hidden backward-compat alias (/cag_refresh)
 bot.command('cag_refresh', async (ctx) => {
   const chatId = String(ctx.chat.id);
   const settings = await getGroupSettings(chatId);
@@ -429,25 +495,18 @@ bot.command('cag_refresh', async (ctx) => {
   );
 });
 
-// Command: /forget_mine — Per-member self-erasure (no admin needed)
+// Hidden backward-compat alias (/forget_mine)
 bot.command('forget_mine', async (ctx) => {
   const chatId = String(ctx.chat.id);
   const userId = ctx.from?.id;
   if (!userId) return;
 
-  const uploaderHash = hashUploaderId(chatId, userId);
-  const { data, error } = await supabase
-    .from('notes')
-    .delete()
-    .eq('chat_id', chatId)
-    .eq('uploader_hash', uploaderHash)
-    .select('id');
-
+  const { data, error } = await deleteUploaderNotes(chatId, userId);
   if (error) {
     if (/uploader_hash/i.test(error.message || '')) {
       return ctx.reply(
-        '⚠️ Per-user note deletion requires running the latest SQL migration (`uploader_hash`). Ask a group admin to use `/forget` if immediate erasure is needed.',
-        { parse_mode: 'Markdown', reply_to_message_id: ctx.message?.message_id }
+        '⚠️ Per-user note deletion requires the latest SQL migration (uploader_hash). Admins can run /forget to wipe group data.',
+        { reply_to_message_id: ctx.message?.message_id }
       );
     }
     console.error('[forget_mine] Delete error:', error);
@@ -457,41 +516,38 @@ bot.command('forget_mine', async (ctx) => {
   }
 
   const deletedCount = data?.length || 0;
-  if (deletedCount > 0) {
-    invalidateChatCag(chatId);
-  }
+  if (deletedCount > 0) invalidateChatCag(chatId, { rewarm: false });
 
   return safeReplyMarkdown(
     ctx,
     deletedCount > 0
-      ? `✅ Permanently deleted *${deletedCount}* note(s) that you uploaded in this group.`
+      ? `✅ Permanently deleted *${deletedCount}* note(s) you uploaded in this group.`
       : 'You have no saved notes attributed to your account in this group.',
     { reply_to_message_id: ctx.message?.message_id }
   );
 });
 
-// Command: /forget — Full Group Right-to-Erasure (Admin only)
+// Command: /forget — Unified Right-to-Erasure menu (My Uploads or Admin Group Wipe)
 bot.command('forget', async (ctx) => {
   const chatId = String(ctx.chat.id);
   const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
 
-  if (!isAdmin) {
-    return ctx.reply(
-      "⚠️ Only group admins can wipe all group data.\n\nTo delete notes you personally uploaded, run /forget_mine.",
-      { reply_to_message_id: ctx.message?.message_id }
-    );
+  const buttons = [
+    [{ text: '🗑️ Delete Only My Uploaded Notes', callback_data: `forget_mine:${chatId}` }],
+  ];
+  if (isAdmin) {
+    buttons.push([
+      { text: '⚠️ Wipe Entire Group Data (Admin)', callback_data: `forget_ask_group:${chatId}` },
+    ]);
   }
+  buttons.push([{ text: '❌ Cancel', callback_data: 'forget_cancel' }]);
 
-  await ctx.reply(
-    "⚠️ *Are you sure?*\n\nThis will permanently delete *all notes, deadlines, past papers, and exam predictions* saved for this group from Class Copilot's database.\n\nThis cannot be undone.",
+  await safeReplyMarkdown(
+    ctx,
+    '🗑️ *Data Erasure Options*\n\nChoose whether to delete only notes you personally uploaded or wipe all saved data for this group:',
     {
-      parse_mode: 'Markdown',
-      reply_markup: {
-        inline_keyboard: [[
-          { text: "🗑️ Yes, delete everything", callback_data: `forget_confirm:${chatId}` },
-          { text: "❌ Cancel", callback_data: `forget_cancel` }
-        ]]
-      }
+      reply_to_message_id: ctx.message?.message_id,
+      reply_markup: { inline_keyboard: buttons },
     }
   );
 });
@@ -500,69 +556,121 @@ bot.command('forget', async (ctx) => {
 bot.on('callback_query', async (ctx) => {
   const data = ctx.callbackQuery?.data || '';
 
-  if (data === 'forget_cancel') {
-    await ctx.answerCallbackQuery({ text: 'Cancelled. No data was deleted.' });
-    await ctx.editMessageText('❌ Deletion cancelled.');
-    return;
-  }
-
-  if (data.startsWith('forget_confirm:')) {
-    const chatId = data.split(':')[1];
-    const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
-    if (!isAdmin) {
-      await ctx.answerCallbackQuery({ text: 'Only admins can confirm deletion.', show_alert: true });
+  try {
+    if (data === 'forget_cancel') {
+      await ctx.answerCallbackQuery({ text: 'Cancelled. No data was deleted.' });
+      await safeEditMarkdown(ctx, '❌ Deletion cancelled.');
       return;
     }
 
-    await ctx.answerCallbackQuery({ text: 'Deleting...' });
-    await ctx.editMessageText('🗑️ Deleting all notes, deadlines, past papers, and predictions for this group...');
+    if (data.startsWith('forget_mine:')) {
+      const chatId = data.split(':')[1];
+      const userId = ctx.from?.id;
+      if (!userId) return;
 
-    const [notesRes, dlRes, pyqRes, predRes] = await Promise.all([
-      supabase.from('notes').delete().eq('chat_id', chatId),
-      supabase.from('deadlines').delete().eq('chat_id', chatId),
-      supabase.from('past_papers').delete().eq('chat_id', chatId),
-      supabase.from('predictions').delete().eq('chat_id', chatId),
-    ]);
-    invalidateChatCag(chatId, { rewarm: false });
-
-    const anyErr = notesRes.error || dlRes.error || pyqRes.error || predRes.error;
-    if (anyErr) {
-      console.error('[forget] Delete error:', anyErr);
-      await ctx.reply('❌ Something went wrong during deletion. Please try again.');
-    } else {
-      console.log(`[forget] Deleted all group data for chat ${chatId}`);
-      await ctx.reply(
-        "✅ *Done.* All notes, deadlines, past papers, and predictions for this group have been permanently deleted.",
-        { parse_mode: 'Markdown' }
+      await ctx.answerCallbackQuery({ text: 'Deleting your uploaded notes...' });
+      const { data: deleted, error } = await deleteUploaderNotes(chatId, userId);
+      if (error) {
+        console.error('[forget_mine] Callback delete error:', error);
+        await safeEditMarkdown(ctx, '❌ Could not delete your notes right now. Please try again.');
+        return;
+      }
+      const count = deleted?.length || 0;
+      if (count > 0) invalidateChatCag(chatId, { rewarm: false });
+      await safeEditMarkdown(
+        ctx,
+        count > 0
+          ? `✅ Deleted *${count}* note(s) uploaded by you in this group.`
+          : 'No saved notes attributed to your account were found in this group.'
       );
-    }
-    return;
-  }
-
-  if (data.startsWith('priv_ai:') || data.startsWith('priv_cap:') || data.startsWith('priv_pii:')) {
-    const [prefix, chatId, value] = data.split(':');
-    const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
-    if (!isAdmin) {
-      await ctx.answerCallbackQuery({ text: 'Only group admins can change privacy controls.', show_alert: true });
       return;
     }
 
-    const patch = {};
-    if (prefix === 'priv_ai') patch.llm_privacy_mode = value;
-    if (prefix === 'priv_cap') patch.capture_mode = value;
-    if (prefix === 'priv_pii') patch.pii_redaction = value === 'on';
-
-    const { settings } = await updateGroupSettings(chatId, patch, ctx.from?.id);
-    if (prefix === 'priv_ai' && value !== 'cloud_only') {
-      loadAndWarmChatCag(chatId, { warmModel: true }).catch(() => {});
+    if (data.startsWith('forget_ask_group:')) {
+      const chatId = data.split(':')[1];
+      const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+      if (!isAdmin) {
+        await ctx.answerCallbackQuery({ text: 'Only group admins can wipe all group data.', show_alert: true });
+        return;
+      }
+      await ctx.answerCallbackQuery();
+      await safeEditMarkdown(
+        ctx,
+        '⚠️ *Confirm Full Group Wipe?*\n\nThis will permanently delete *all notes, deadlines, past papers, and exam predictions* saved for this group.\n\nThis cannot be undone.',
+        {
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '🗑️ Yes, wipe everything', callback_data: `forget_confirm:${chatId}` },
+              { text: '❌ Cancel', callback_data: 'forget_cancel' },
+            ]],
+          },
+        }
+      );
+      return;
     }
 
-    await ctx.answerCallbackQuery({ text: 'Privacy settings updated ✅' });
-    await ctx.editMessageText(formatPrivacySummary(settings), {
-      parse_mode: 'Markdown',
-      reply_markup: buildPrivacyKeyboard(chatId, settings),
-    });
-    return;
+    if (data.startsWith('forget_confirm:')) {
+      const chatId = data.split(':')[1];
+      const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+      if (!isAdmin) {
+        await ctx.answerCallbackQuery({ text: 'Only group admins can confirm deletion.', show_alert: true });
+        return;
+      }
+
+      await ctx.answerCallbackQuery({ text: 'Deleting...' });
+      await safeEditMarkdown(ctx, '🗑️ Deleting all notes, deadlines, past papers, and predictions for this group...');
+
+      const [notesRes, dlRes, pyqRes, predRes] = await Promise.all([
+        supabase.from('notes').delete().eq('chat_id', chatId),
+        supabase.from('deadlines').delete().eq('chat_id', chatId),
+        supabase.from('past_papers').delete().eq('chat_id', chatId),
+        supabase.from('predictions').delete().eq('chat_id', chatId),
+      ]);
+      invalidateChatCag(chatId, { rewarm: false });
+
+      const anyErr = notesRes.error || dlRes.error || pyqRes.error || predRes.error;
+      if (anyErr) {
+        console.error('[forget] Delete error:', anyErr);
+        await ctx.reply('❌ Something went wrong during deletion. Please try again.');
+      } else {
+        console.log(`[forget] Deleted all group data for chat ${chatId}`);
+        await safeReplyMarkdown(
+          ctx,
+          '✅ *Done.* All notes, deadlines, past papers, and predictions for this group have been permanently deleted.'
+        );
+      }
+      return;
+    }
+
+    if (data.startsWith('priv_ai:') || data.startsWith('priv_cap:') || data.startsWith('priv_pii:')) {
+      const [prefix, chatId, value] = data.split(':');
+      const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+      if (!isAdmin) {
+        await ctx.answerCallbackQuery({ text: 'Only group admins can change privacy controls.', show_alert: true });
+        return;
+      }
+
+      const patch = {};
+      if (prefix === 'priv_ai') patch.llm_privacy_mode = value;
+      if (prefix === 'priv_cap') patch.capture_mode = value;
+      if (prefix === 'priv_pii') patch.pii_redaction = value === 'on';
+
+      const { settings } = await updateGroupSettings(chatId, patch, ctx.from?.id);
+      if (prefix === 'priv_ai' && value !== 'cloud_only') {
+        loadAndWarmChatCag(chatId, { warmModel: true }).catch(() => {});
+      }
+
+      await ctx.answerCallbackQuery({ text: 'Privacy settings updated ✅' });
+      await safeEditMarkdown(ctx, formatPrivacySummary(settings, true), {
+        reply_markup: buildPrivacyKeyboard(chatId, settings),
+      });
+      return;
+    }
+  } catch (err) {
+    console.error('[callback_query] Handler error:', err);
+    try {
+      await ctx.answerCallbackQuery({ text: 'Action failed — check logs.', show_alert: false });
+    } catch (_) {}
   }
 });
 
@@ -581,15 +689,15 @@ bot.on('my_chat_member', async (ctx) => {
           ? 'Strict Local AI (zero external cloud calls)'
           : 'Cloud AI (always-on for mobile; admin can switch to Strict Local via `/privacy`)';
 
-      await ctx.reply(
+      await safeReplyMarkdown(
+        ctx,
         "👋 *Class Copilot is now active in this group!*\n\n" +
         "🔒 *Privacy-First Defaults:*\n" +
-        "• *Strict Commands Mode:* Casual group banter is ignored — I only respond to `/save`, `/ask`, `/cag`, `/deadline`, `@mentions`, and replies.\n" +
+        "• *Strict Commands Mode:* Casual group banter is ignored — I only respond to `/ask`, `/save`, `/deadlines`, `@mentions`, and replies.\n" +
         `• *AI Routing:* ${modeText}\n` +
         "• *PII Scrubbing & Injection Shield:* Emails, phone numbers, IDs, and suspicious prompt injections are blocked/masked before storage.\n" +
-        "• *Control Your Data:* Any member can run `/forget_mine` to delete their own uploads, and admins can run `/forget` or `/privacy` anytime.\n\n" +
-        "Full policy: https://classcopilot.vercel.app/privacy",
-        { parse_mode: 'Markdown' }
+        "• *Control Your Data:* Run `/forget` anytime to delete your own uploads (or wipe group data as admin), and `/privacy` to adjust controls.\n\n" +
+        "Full policy: https://classcopilot.vercel.app/privacy"
       );
     } catch (e) {
       console.warn('[consent] Could not send consent message:', e.message);
@@ -708,28 +816,26 @@ function isTransientNetworkError(err) {
 let commandsRegistered = false;
 
 const TELEGRAM_COMMANDS = [
-  { command: 'ask', description: 'Ask a question from saved notes (Privacy Mode compatible)' },
-  { command: 'cag', description: 'Ask via CAG or inspect cache stats' },
+  { command: 'ask', description: 'Ask AI a question from saved class notes' },
   { command: 'save', description: 'Save a PDF, spreadsheet, or note (PII-scrubbed)' },
-  { command: 'deadline', description: 'Add a class deadline announcement' },
-  { command: 'notes', description: 'List saved subjects and notes in this group' },
-  { command: 'deadlines', description: 'Show upcoming class deadlines' },
-  { command: 'predict', description: 'Predict important exam topics from PYQs' },
-  { command: 'summarize', description: 'Reply to a message to summarize key points' },
-  { command: 'privacy', description: 'Configure Cloud/Local AI, capture & PII controls' },
-  { command: 'cag_refresh', description: 'Rebuild Telegram CAG cache' },
-  { command: 'forget_mine', description: 'Delete only the notes you uploaded' },
-  { command: 'forget', description: 'Delete all group data (admin only)' },
-  { command: 'dashboard', description: 'Open group-verified dashboard or interactive demo' },
+  { command: 'notes', description: 'View saved subjects and note counts' },
+  { command: 'deadlines', description: 'View upcoming deadlines or add a new one' },
+  { command: 'predict', description: 'Predict important exam topics from past papers' },
+  { command: 'privacy', description: 'Manage AI mode, chat capture & PII shield' },
+  { command: 'forget', description: 'Delete your uploaded notes or wipe group data' },
+  { command: 'dashboard', description: 'Open verified group dashboard or interactive demo' },
 ];
 
 async function registerTelegramCommands() {
   if (commandsRegistered) return;
   try {
-    await bot.api.setMyCommands(TELEGRAM_COMMANDS);
-    await bot.api.setMyCommands(TELEGRAM_COMMANDS, { scope: { type: 'all_group_chats' } });
+    await Promise.all([
+      bot.api.setMyCommands(TELEGRAM_COMMANDS),
+      bot.api.setMyCommands(TELEGRAM_COMMANDS, { scope: { type: 'all_group_chats' } }),
+      bot.api.setMyCommands(TELEGRAM_COMMANDS, { scope: { type: 'all_chat_administrators' } }),
+    ]);
     commandsRegistered = true;
-    console.log('✅ [Telegram] Registered Privacy-Mode slash commands (/ask, /cag, /save, /deadline, /privacy, /forget_mine, /forget, /dashboard)');
+    console.log('✅ [Telegram] Registered 8 organized commands (/ask, /save, /notes, /deadlines, /predict, /privacy, /forget, /dashboard)');
   } catch (err) {
     console.warn('⚠️ [Telegram] Could not register slash commands:', err.message);
   }
