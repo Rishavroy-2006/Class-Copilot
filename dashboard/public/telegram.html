@@ -1068,7 +1068,7 @@
       </a>
 
       <!-- Direct Connect CTA -->
-      <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-connect-tg">
+      <a href="https://web.telegram.org/k/#?tgaddr=tg%3A%2F%2Fjoin%3Finvite%3DPRlHvrp4ryQzZmNl" onclick="openTelegramConnectModal(event)" class="btn-connect-tg" data-tg-connect>
         <span>Connect Telegram</span>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
           stroke-linecap="round" stroke-linejoin="round">
@@ -1105,7 +1105,7 @@
         </p>
 
         <div class="hero-btn-group">
-          <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-add-tg">
+          <a href="https://web.telegram.org/k/#?tgaddr=tg%3A%2F%2Fjoin%3Finvite%3DPRlHvrp4ryQzZmNl" onclick="openTelegramConnectModal(event)" class="btn-add-tg" data-tg-connect>
             <span>Add to Telegram</span>
           </a>
 
@@ -1452,14 +1452,40 @@
           Join students everywhere studying smarter with automated notes, instant AI tutoring, and zero hassle.
         </p>
         <div style="display: flex; justify-content: center; gap: 16px; flex-wrap: wrap;">
-          <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-add-tg"
-            style="font-size: 1.1rem; padding: 16px 36px;">
-            <span>Add ClassCopilot to Telegram ✈️</span>
+          <a href="https://web.telegram.org/k/#?tgaddr=tg%3A%2F%2Fjoin%3Finvite%3DPRlHvrp4ryQzZmNl" onclick="openTelegramConnectModal(event)" class="btn-add-tg" data-tg-connect
+            style="font-size: 1.05rem; padding: 15px 32px;">
+            <span>Join Live Demo Group</span>
           </a>
-          <a href="/whatsapp" class="btn-learn-more"
-            style="font-size: 1.1rem; padding: 16px 32px; border-color: rgba(37, 211, 102, 0.4); color: #25D366;">
-            <span>Check WhatsApp Copilot 💬</span>
+          <a href="https://t.me/ClassCopilotBot?startgroup=true" target="_blank" rel="noopener noreferrer" class="btn-learn-more"
+            style="font-size: 1.05rem; padding: 15px 28px;">
+            <span>Add Bot to Your Group</span>
           </a>
+        </div>
+
+        <!-- Scannable Group QR + Direct Invite Link -->
+        <div
+          style="margin: 34px auto 0 auto; max-width: 520px; padding: 22px; border-radius: 20px; background: rgba(6, 12, 26, 0.72); border: 1px solid rgba(56, 189, 248, 0.25); display: flex; align-items: center; justify-content: center; gap: 22px; flex-wrap: wrap; text-align: left;">
+          <a href="https://t.me/+PRlHvrp4ryQzZmNl" target="_blank" rel="noopener noreferrer"
+            style="display: block; padding: 10px; background: #ffffff; border-radius: 14px; flex-shrink: 0; box-shadow: 0 8px 24px rgba(14, 165, 233, 0.28);"
+            aria-label="Scan or click to join Telegram demo group">
+            <img src="/telegram-group-qr.png" alt="Telegram Demo Group QR Code" width="136" height="136"
+              style="display: block; width: 136px; height: 136px; border-radius: 8px;" />
+          </a>
+          <div style="flex: 1; min-width: 210px;">
+            <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #38bdf8; margin-bottom: 6px;">
+              Scan QR or Click Invite Link
+            </div>
+            <div style="font-size: 1.05rem; font-weight: 700; color: #f8fafc; margin-bottom: 6px;">
+              Join the ClassCopilot Demo Group
+            </div>
+            <p style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 10px;">
+              Test live commands like <code>/ask</code>, <code>/save</code>, <code>/privacy</code>, and <code>/dashboard</code> right inside Telegram.
+            </p>
+            <a href="https://t.me/+PRlHvrp4ryQzZmNl" target="_blank" rel="noopener noreferrer"
+              style="display: inline-block; font-size: 0.85rem; color: #38bdf8; word-break: break-all; text-decoration: underline;">
+              https://t.me/+PRlHvrp4ryQzZmNl
+            </a>
+          </div>
         </div>
       </div>
     </section>
@@ -1989,6 +2015,129 @@
           chatInterval = setInterval(replayChat, 12500);
         });
       }
+    })();
+  </script>
+
+  <!-- ============ TELEGRAM GROUP JOIN & REDIRECT MODAL ============ -->
+  <div id="tg-connect-modal"
+    style="display: none; position: fixed; inset: 0; z-index: 9999; background: rgba(2, 6, 23, 0.82); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); align-items: center; justify-content: center; padding: 20px;">
+    <div
+      style="position: relative; width: 100%; max-width: 460px; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 24px; padding: 30px 26px; text-align: center; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);">
+      <button type="button" onclick="closeTelegramConnectModal()" aria-label="Close modal"
+        style="position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; border-radius: 9999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cbd5e1; font-size: 16px; cursor: pointer;">
+        ✕
+      </button>
+
+      <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #38bdf8; margin-bottom: 8px;">
+        Connect to ClassCopilot Group
+      </div>
+      <h3 style="font-family: var(--font-display); font-size: 1.5rem; font-weight: 800; color: #f8fafc; margin-bottom: 8px;">
+        Scan QR or Join via Telegram Web
+      </h3>
+      <p id="tg-redirect-status" style="font-size: 0.9rem; color: #38bdf8; font-weight: 600; margin-bottom: 18px;">
+        Redirecting to Telegram Web in <span id="tg-countdown">3</span>s...
+      </p>
+
+      <a href="https://web.telegram.org/k/#?tgaddr=tg%3A%2F%2Fjoin%3Finvite%3DPRlHvrp4ryQzZmNl"
+        style="display: inline-block; padding: 12px; background: #ffffff; border-radius: 16px; margin-bottom: 18px; box-shadow: 0 10px 30px rgba(14, 165, 233, 0.25);">
+        <img src="/telegram-group-qr.png" alt="Telegram Group QR Code" width="180" height="180"
+          style="display: block; width: 180px; height: 180px; border-radius: 8px;" />
+      </a>
+
+      <div style="background: rgba(2, 6, 23, 0.65); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 10px 12px; margin-bottom: 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+        <a href="https://t.me/+PRlHvrp4ryQzZmNl" target="_blank" rel="noopener noreferrer"
+          style="font-size: 0.85rem; color: #38bdf8; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+          https://t.me/+PRlHvrp4ryQzZmNl
+        </a>
+        <button type="button" onclick="copyTelegramInviteLink(this)"
+          style="padding: 6px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.35); color: #38bdf8; font-size: 0.78rem; font-weight: 600; cursor: pointer; flex-shrink: 0;">
+          Copy
+        </button>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <a href="https://web.telegram.org/k/#?tgaddr=tg%3A%2F%2Fjoin%3Finvite%3DPRlHvrp4ryQzZmNl"
+          class="btn-add-tg" style="justify-content: center; width: 100%; padding: 13px 20px; font-size: 0.98rem;">
+          <span>Open Telegram Web &amp; Join Now</span>
+        </a>
+        <div style="display: flex; gap: 10px;">
+          <a href="https://t.me/+PRlHvrp4ryQzZmNl" target="_blank" rel="noopener noreferrer"
+            class="btn-learn-more" style="flex: 1; justify-content: center; padding: 11px 14px; font-size: 0.88rem;">
+            <span>Open in Telegram App</span>
+          </a>
+          <button type="button" id="tg-cancel-redirect-btn" onclick="cancelTelegramAutoRedirect()"
+            class="btn-learn-more" style="padding: 11px 14px; font-size: 0.88rem; cursor: pointer;">
+            <span>Stay on QR</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const TELEGRAM_WEB_JOIN_URL = 'https://web.telegram.org/k/#?tgaddr=tg%3A%2F%2Fjoin%3Finvite%3DPRlHvrp4ryQzZmNl';
+      const TELEGRAM_INVITE_URL = 'https://t.me/+PRlHvrp4ryQzZmNl';
+      let redirectTimer = null;
+
+      window.openTelegramConnectModal = function (e) {
+        if (e) e.preventDefault();
+        const modal = document.getElementById('tg-connect-modal');
+        const statusEl = document.getElementById('tg-redirect-status');
+        const cancelBtn = document.getElementById('tg-cancel-redirect-btn');
+        if (!modal) {
+          window.location.href = TELEGRAM_WEB_JOIN_URL;
+          return;
+        }
+        modal.style.display = 'flex';
+        if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+
+        let seconds = 3;
+        if (statusEl) statusEl.innerHTML = 'Redirecting to Telegram Web in <span id="tg-countdown">' + seconds + '</span>s...';
+        if (redirectTimer) clearInterval(redirectTimer);
+
+        redirectTimer = setInterval(() => {
+          seconds -= 1;
+          const countEl = document.getElementById('tg-countdown');
+          if (seconds <= 0) {
+            clearInterval(redirectTimer);
+            redirectTimer = null;
+            if (statusEl) statusEl.textContent = 'Opening Telegram Web...';
+            window.location.href = TELEGRAM_WEB_JOIN_URL;
+          } else if (countEl) {
+            countEl.textContent = String(seconds);
+          }
+        }, 1000);
+      };
+
+      window.cancelTelegramAutoRedirect = function () {
+        if (redirectTimer) {
+          clearInterval(redirectTimer);
+          redirectTimer = null;
+        }
+        const statusEl = document.getElementById('tg-redirect-status');
+        const cancelBtn = document.getElementById('tg-cancel-redirect-btn');
+        if (statusEl) statusEl.textContent = 'Scan the QR code or click a button below to join.';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+      };
+
+      window.closeTelegramConnectModal = function () {
+        if (redirectTimer) {
+          clearInterval(redirectTimer);
+          redirectTimer = null;
+        }
+        const modal = document.getElementById('tg-connect-modal');
+        if (modal) modal.style.display = 'none';
+      };
+
+      window.copyTelegramInviteLink = function (btn) {
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(TELEGRAM_INVITE_URL).then(() => {
+            btn.textContent = 'Copied';
+            setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
+          });
+        }
+      };
     })();
   </script>
 </body>
