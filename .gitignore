@@ -7,8 +7,8 @@
 # Runtime
 .agents
 node_modules/
-auth/
-auth_old*/
+/auth/
+/auth_old*/
 skills-lock.json
 
 # Secrets

@@ -1,7 +1,7 @@
 {
   "name": "class-copilot",
   "version": "1.0.0",
-  "description": "The first AI agent built for your entire class — plug into any WhatsApp group in under 60 seconds.",
+  "description": "The first privacy-hardened AI study copilot for Telegram class groups — CAG, PII redaction, and verified Mini App dashboard.",
   "main": "index.js",
   "repository": {
     "type": "git",
@@ -9,10 +9,11 @@
   },
   "scripts": {
     "start": "node index.js",
-    "start:whatsapp": "node whatsapp/index.js",
     "start:telegram": "node telegram/index.js",
-    "start:both": "node index.js",
-    "test": "node --test"
+    "start:whatsapp": "node whatsapp/index.js",
+    "start:both": "node index.js --both",
+    "test": "node test_security.js",
+    "test:security": "node test_security.js"
   },
   "keywords": [
     "whatsapp",

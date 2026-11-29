@@ -1,9 +1,11 @@
 // handlers/questionHandler.js
 const supabase = require('../../supabaseClient');
-const { checkPromptGuard, generateAnswer, generateCagAnswer } = require('../../llmRouter');
+const { generateAnswer, generateCagAnswer, embedText, PrivacyBlockedError } = require('../../llmRouter');
 const { retrieveRelevantNotes, formatNotesForPrompt, formatTimeAgo } = require('../../ragRetrieval');
 const { getOrLoadChatCag, TELEGRAM_CAG_SYSTEM_PROMPT } = require('../cagCache');
 const { safeReplyMarkdown } = require('../safeReply');
+const { guardUntrustedInput } = require('../securityGuard');
+const { getGroupSettings } = require('../groupSettings');
 
 // --- Per-chat rate limiting ---
 const ANSWER_COOLDOWN_MS = 10 * 1000; // max 1 answer per chat per 10s
@@ -48,10 +50,14 @@ async function handleQuestion(bot, ctx, text, chatId) {
   try { await ctx.replyWithChatAction('typing'); } catch (_) {}
 
   try {
-    // --- Troll Shield ---
-    const { isTroll, score } = await checkPromptGuard(cleanText);
-    if (isTroll) {
-      console.log(`[questionHandler] Troll Shield (Score: ${score.toFixed(3)}) activated: "${cleanText}"`);
+    const settings = await getGroupSettings(chatId);
+    const privacyMode = settings.llm_privacy_mode;
+    const allowCloudGuard = privacyMode !== 'local_only';
+
+    // --- Guardrail: Multi-language Prompt Injection Shield ---
+    const guard = await guardUntrustedInput(cleanText, { allowCloudGuard, threshold: 0.75 });
+    if (guard.blocked) {
+      console.log(`[questionHandler] Prompt Guard blocked (${guard.source}, score=${guard.score.toFixed(3)}): "${cleanText}"`);
       lastAnsweredAt.set(chatId, Date.now());
       return ctx.reply("Haha nice try, ask something from class or notes only 😉", { reply_to_message_id: ctx.message?.message_id });
     }
@@ -64,17 +70,18 @@ async function handleQuestion(bot, ctx, text, chatId) {
 
     if (!cagEntry.overflowed) {
       console.log(
-        `[questionHandler] Using Telegram CAG (cacheHit=${cagEntry.cacheHit}, notes=${cagEntry.noteCount}, deadlines=${cagEntry.deadlineCount}, corpusChars=${cagEntry.totalChars})`
+        `[questionHandler] Using Telegram CAG (privacy=${privacyMode}, cacheHit=${cagEntry.cacheHit}, notes=${cagEntry.noteCount}, deadlines=${cagEntry.deadlineCount}, corpusChars=${cagEntry.totalChars})`
       );
       rawAnswer = await generateCagAnswer({
         systemPrompt: TELEGRAM_CAG_SYSTEM_PROMPT,
         cachedCorpus: cagEntry.corpus,
         question: cleanText,
+        privacyMode,
       });
       console.log(`[questionHandler] CAG generateCagAnswer returned in ${Date.now() - tStart}ms: "${String(rawAnswer).substring(0, 80)}..." (length: ${rawAnswer?.length})`);
     } else {
       console.warn(
-        `[questionHandler] Corpus (${cagEntry.totalChars} chars) exceeds CAG budget; falling back to Hybrid RAG for ${chatId}`
+        `[questionHandler] Corpus (${cagEntry.totalChars} chars) exceeds CAG budget; falling back to privacy-aware RAG for ${chatId}`
       );
       let contextText = '';
       try {
@@ -85,7 +92,29 @@ async function handleQuestion(bot, ctx, text, chatId) {
           .order('id', { ascending: false })
           .limit(5);
 
-        const notes = await retrieveRelevantNotes(chatId, cleanText);
+        let notes = [];
+        const qVec = await embedText(cleanText, 'query', { privacyMode });
+        if (qVec) {
+          const { data: matched } = await supabase.rpc('match_notes', {
+            query_embedding: qVec,
+            match_chat_id: chatId,
+            match_threshold: 0.3,
+            match_count: 8,
+          });
+          notes = matched || [];
+        }
+        if (notes.length === 0 && privacyMode === 'cloud_fallback') {
+          notes = await retrieveRelevantNotes(chatId, cleanText);
+        } else if (notes.length === 0) {
+          // Local keyword retrieval fallback (zero external calls in local_only/cloud_only)
+          const { data: recent } = await supabase
+            .from('notes')
+            .select('id, subject, content, created_at')
+            .eq('chat_id', chatId)
+            .order('created_at', { ascending: false })
+            .limit(8);
+          notes = recent || [];
+        }
 
         if (deadlines && deadlines.length > 0) {
           contextText += '\nStored Group Deadlines/Announcements:\n' +
@@ -99,7 +128,7 @@ async function handleQuestion(bot, ctx, text, chatId) {
       }
 
       const userPrompt = `<notes>\n${contextText || 'No notes or announcements saved yet.'}\n</notes>\n\nQUESTION:\n${cleanText}`;
-      rawAnswer = await generateAnswer(userPrompt, contextText.length, TELEGRAM_CAG_SYSTEM_PROMPT);
+      rawAnswer = await generateAnswer(userPrompt, contextText.length, TELEGRAM_CAG_SYSTEM_PROMPT, { privacyMode });
       console.log(`[questionHandler] Overflow RAG generateAnswer returned in ${Date.now() - tStart}ms: "${String(rawAnswer).substring(0, 80)}..." (length: ${rawAnswer?.length})`);
     }
 
@@ -118,6 +147,13 @@ async function handleQuestion(bot, ctx, text, chatId) {
       });
     }
   } catch (err) {
+    if (err instanceof PrivacyBlockedError || err?.code === 'PRIVACY_CLOUD_BLOCKED') {
+      return safeReplyMarkdown(
+        ctx,
+        '🔒 *Local AI is offline.* Because this group is in *Strict Local Only* mode, I refused to send your question or notes to external cloud APIs. An admin can change mode via `/privacy`.',
+        { reply_to_message_id: ctx.message?.message_id }
+      );
+    }
     console.error('[questionHandler] Failed to answer question:', err);
     await ctx.reply("Couldn't pull that up right now, ask again in a sec.", {
       reply_to_message_id: ctx.message?.message_id

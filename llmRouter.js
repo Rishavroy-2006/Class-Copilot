@@ -14,8 +14,37 @@ const ollamaKeepAlive = process.env.OLLAMA_KEEP_ALIVE || '30m';
 const groq = groqApiKey ? new Groq({ apiKey: groqApiKey }) : null;
 const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 
+class PrivacyBlockedError extends Error {
+  constructor(message = 'Blocked outbound cloud LLM call under Strict Local privacy mode.') {
+    super(message);
+    this.name = 'PrivacyBlockedError';
+    this.code = 'PRIVACY_CLOUD_BLOCKED';
+  }
+}
+
+function getOllamaBaseUrl() {
+  return process.env.OLLAMA_BASE_URL ? process.env.OLLAMA_BASE_URL.replace(/\/+$/, '') : ollamaBaseUrl;
+}
+
+/**
+ * Resolve execution routing flags for a privacy mode:
+ * - 'cloud_only': fast Gemini/Groq directly (mobile/always-on default)
+ * - 'cloud_fallback': local Ollama primary, cloud Gemini/Groq fallback
+ * - 'local_only': local Ollama strictly; fail-closed with PrivacyBlockedError
+ */
+function resolveRoutingFlags({ privacyMode = 'cloud_fallback', allowCloudFallback } = {}) {
+  if (allowCloudFallback === false || privacyMode === 'local_only') {
+    return { useOllama: true, allowCloud: false, mode: 'local_only' };
+  }
+  if (privacyMode === 'cloud_only') {
+    return { useOllama: false, allowCloud: true, mode: 'cloud_only' };
+  }
+  return { useOllama: Boolean(getOllamaBaseUrl()), allowCloud: true, mode: 'cloud_fallback' };
+}
+
 async function warmUpOllama() {
-  if (!ollamaBaseUrl) return;
+  const baseUrl = getOllamaBaseUrl();
+  if (!baseUrl) return;
   try {
     const t0 = Date.now();
     await callOllama('Reply with OK', { maxTokens: 3, temperature: 0, timeoutMs: 45000 });
@@ -29,14 +58,15 @@ async function callOllamaMessages(
   messages,
   { expectJson = false, maxTokens = 900, temperature = 0.1, topP = 0.9, timeoutMs = 60000, numCtx = ollamaDefaultNumCtx, allowEmpty = false } = {}
 ) {
-  if (!ollamaBaseUrl) throw new Error('Ollama is not configured');
+  const baseUrl = getOllamaBaseUrl();
+  if (!baseUrl) throw new Error('Ollama is not configured');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const t0 = Date.now();
-    const res = await fetch(`${ollamaBaseUrl}/api/chat`, {
+    const res = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
@@ -101,7 +131,8 @@ async function callOllama(
 }
 
 async function embedWithOllama(text, task = 'document') {
-  if (!ollamaBaseUrl) return null;
+  const baseUrl = getOllamaBaseUrl();
+  if (!baseUrl) return null;
 
   // Nomic Embed performs best with task prefixes (search_query vs search_document)
   const prefix = task === 'query' ? 'search_query: ' : 'search_document: ';
@@ -113,7 +144,7 @@ async function embedWithOllama(text, task = 'document') {
   const timer = setTimeout(() => controller.abort(), 15000);
 
   try {
-    const res = await fetch(`${ollamaBaseUrl}/api/embed`, {
+    const res = await fetch(`${baseUrl}/api/embed`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
@@ -141,7 +172,7 @@ async function embedWithOllama(text, task = 'document') {
 /**
  * Check text using Prompt Guard (Groq) or return safe default
  */
-async function checkPromptGuard(text) {
+async function checkPromptGuard(text, { threshold = 0.9, failClosed = false } = {}) {
   if (!groq) return { isTroll: false, score: 0 };
 
   try {
@@ -154,11 +185,11 @@ async function checkPromptGuard(text) {
 
     const scoreText = shieldCheck.choices[0]?.message?.content;
     const probability = parseFloat(scoreText);
-    const isTroll = !isNaN(probability) && probability > 0.9;
+    const isTroll = !isNaN(probability) && probability > threshold;
     return { isTroll, score: probability || 0 };
   } catch (err) {
     console.error('[llmRouter] Prompt Guard check failed:', err.message);
-    return { isTroll: false, score: 0 };
+    return { isTroll: Boolean(failClosed), score: failClosed ? 1 : 0, error: true };
   }
 }
 
@@ -201,15 +232,24 @@ function parseJsonSafe(raw) {
 
 /**
  * Short single-word message classification helper
- * Primary: local Ollama -> Groq gpt-oss-20b -> Gemini Flash Lite
+ * Primary: local Ollama -> Gemini Flash Lite -> Groq gpt-oss-120b (respects privacyMode)
  */
-async function generateShortClassification(prompt) {
-  if (ollamaBaseUrl) {
+async function generateShortClassification(prompt, options = {}) {
+  const { useOllama, allowCloud } = resolveRoutingFlags(options);
+
+  if (useOllama) {
     try {
       return await callOllama(prompt, { maxTokens: 12, temperature: 0, timeoutMs: 30000 });
     } catch (err) {
+      if (!allowCloud) {
+        throw new PrivacyBlockedError(`Local Ollama failed during classification and cloud fallback is disabled (${err.message}).`);
+      }
       console.warn('[llmRouter] Ollama classification failed, falling back to cloud:', err.message);
     }
+  }
+
+  if (!allowCloud) {
+    throw new PrivacyBlockedError('Local Ollama is not configured and cloud fallback is disabled for classification.');
   }
 
   if (ai) {
@@ -242,10 +282,12 @@ async function generateShortClassification(prompt) {
 
 /**
  * Fast JSON extraction (subject, deadline dates)
- * Primary: local Ollama -> Groq openai/gpt-oss-120b -> Gemini Flash Lite
+ * Respects privacyMode ('cloud_only' | 'cloud_fallback' | 'local_only')
  */
-async function fastExtractJson(prompt) {
-  if (ollamaBaseUrl) {
+async function fastExtractJson(prompt, options = {}) {
+  const { useOllama, allowCloud } = resolveRoutingFlags(options);
+
+  if (useOllama) {
     try {
       console.log(`[llmRouter] Routing JSON extraction to local Ollama (${ollamaModel})`);
       const raw = await callOllama(prompt + '\nReturn ONLY a valid JSON object.', {
@@ -256,8 +298,15 @@ async function fastExtractJson(prompt) {
       });
       return parseJsonSafe(raw);
     } catch (err) {
+      if (!allowCloud) {
+        throw new PrivacyBlockedError(`Local Ollama failed during JSON extraction and cloud fallback is disabled (${err.message}).`);
+      }
       console.warn('[llmRouter] Ollama JSON extraction failed, trying cloud fallback...', err.message);
     }
+  }
+
+  if (!allowCloud) {
+    throw new PrivacyBlockedError('Local Ollama is not configured and cloud fallback is disabled for JSON extraction.');
   }
 
   if (groq) {
@@ -288,12 +337,12 @@ async function fastExtractJson(prompt) {
 
 /**
  * RAG Question Answering
- * Priority Logic:
- * - If OLLAMA_BASE_URL is configured -> local Ollama first (with system/user role separation)
- * - Cloud fallback: Gemini first -> Groq gpt-oss-120b
+ * Respects privacyMode ('cloud_only' | 'cloud_fallback' | 'local_only')
  */
-async function generateAnswer(prompt, contextLength = 0, systemPrompt = '') {
-  if (ollamaBaseUrl) {
+async function generateAnswer(prompt, contextLength = 0, systemPrompt = '', options = {}) {
+  const { useOllama, allowCloud } = resolveRoutingFlags(options);
+
+  if (useOllama) {
     console.log(`[llmRouter] Routing to local Ollama (${ollamaModel}, Context Length: ${contextLength})`);
     try {
       const text = await callOllama(prompt, {
@@ -305,8 +354,15 @@ async function generateAnswer(prompt, contextLength = 0, systemPrompt = '') {
       });
       if (text) return text;
     } catch (err) {
+      if (!allowCloud) {
+        throw new PrivacyBlockedError(`Local Ollama failed during Q&A and cloud fallback is disabled (${err.message}).`);
+      }
       console.warn('[llmRouter] Ollama failed for RAG, falling back to cloud...', err.message);
     }
+  }
+
+  if (!allowCloud) {
+    throw new PrivacyBlockedError('Local Ollama is not configured and cloud fallback is disabled for Q&A.');
   }
 
   if (ai) {
@@ -365,8 +421,9 @@ function buildCagMessages(systemPrompt, cachedCorpus, userTurn) {
  * Pre-warm Ollama's KV-cache prefix with the chat's immutable corpus (1-token decode).
  */
 async function warmCagPrefix({ systemPrompt = '', cachedCorpus = '' } = {}) {
-  if (!ollamaBaseUrl || !cachedCorpus) {
-    return { warmed: false, ms: 0, reason: !ollamaBaseUrl ? 'ollama_unconfigured' : 'empty_corpus' };
+  const baseUrl = getOllamaBaseUrl();
+  if (!baseUrl || !cachedCorpus) {
+    return { warmed: false, ms: 0, reason: !baseUrl ? 'ollama_unconfigured' : 'empty_corpus' };
   }
 
   try {
@@ -389,13 +446,19 @@ async function warmCagPrefix({ systemPrompt = '', cachedCorpus = '' } = {}) {
 
 /**
  * Telegram CAG Question Answering.
- * Sends the immutable prefix + new QUESTION turn with locked num_ctx for KV-cache reuse,
- * falling back to Gemini or Groq if local Ollama fails or is unconfigured.
+ * Respects privacyMode ('cloud_only' | 'cloud_fallback' | 'local_only').
  */
-async function generateCagAnswer({ systemPrompt = '', cachedCorpus = '', question = '' } = {}) {
+async function generateCagAnswer({
+  systemPrompt = '',
+  cachedCorpus = '',
+  question = '',
+  privacyMode = 'cloud_fallback',
+  allowCloudFallback,
+} = {}) {
   const userTurn = `QUESTION:\n${question}`;
+  const { useOllama, allowCloud } = resolveRoutingFlags({ privacyMode, allowCloudFallback });
 
-  if (ollamaBaseUrl) {
+  if (useOllama) {
     console.log(`[llmRouter] Routing Telegram CAG to local Ollama (${ollamaModel}, Corpus: ${cachedCorpus.length} chars, ctx=${ollamaCagNumCtx})`);
     try {
       const messages = buildCagMessages(systemPrompt, cachedCorpus, userTurn);
@@ -408,27 +471,34 @@ async function generateCagAnswer({ systemPrompt = '', cachedCorpus = '', questio
       });
       if (content) return content;
     } catch (err) {
+      if (!allowCloud) {
+        throw new PrivacyBlockedError(`Local Ollama failed during CAG and cloud fallback is disabled (${err.message}).`);
+      }
       console.warn('[llmRouter] Ollama CAG failed, falling back to cloud...', err.message);
     }
+  }
+
+  if (!allowCloud) {
+    throw new PrivacyBlockedError('Local Ollama is not configured and cloud fallback is disabled for CAG.');
   }
 
   const fallbackUserPrompt = `<notes>\n${cachedCorpus || 'No notes or announcements saved yet.'}\n</notes>\n\n${userTurn}`;
 
   if (ai) {
-    console.log(`[llmRouter] Routing Telegram CAG fallback to Gemini (Corpus: ${cachedCorpus.length} chars)`);
+    console.log(`[llmRouter] Routing Telegram CAG to Gemini (Corpus: ${cachedCorpus.length} chars)`);
     try {
       const geminiConfig = systemPrompt ? { systemInstruction: systemPrompt } : {};
       const response = await callGemini(fallbackUserPrompt, geminiConfig);
       const text = response.text?.trim();
       if (text) return text;
     } catch (err) {
-      console.warn('[llmRouter] Gemini CAG fallback failed, trying Groq...', err.message);
+      console.warn('[llmRouter] Gemini CAG failed, trying Groq...', err.message);
     }
   }
 
   if (groq) {
     try {
-      console.log('[llmRouter] Routing Telegram CAG fallback to Groq gpt-oss-120b');
+      console.log('[llmRouter] Routing Telegram CAG to Groq gpt-oss-120b');
       const messages = buildCagMessages(systemPrompt, cachedCorpus, userTurn);
       const completion = await groq.chat.completions.create({
         model: 'openai/gpt-oss-120b',
@@ -438,7 +508,7 @@ async function generateCagAnswer({ systemPrompt = '', cachedCorpus = '', questio
       });
       return completion.choices[0]?.message?.content;
     } catch (err) {
-      console.error('[llmRouter] Groq CAG fallback failed:', err.message);
+      console.error('[llmRouter] Groq CAG failed:', err.message);
     }
   }
 
@@ -447,23 +517,23 @@ async function generateCagAnswer({ systemPrompt = '', cachedCorpus = '', questio
 
 /**
  * Text embedding for pgvector storage/search.
- * Uses local Ollama (nomic-embed-text, 768 dims) when OLLAMA_BASE_URL is set,
- * otherwise uses Gemini's embedding model (gemini-embedding-001, 768 dims).
  */
 const EMBEDDING_MODEL = 'gemini-embedding-001';
 const EMBEDDING_DIMS = 768;
 
-async function embedText(text, task = 'document') {
-  if (ollamaBaseUrl) {
+async function embedText(text, task = 'document', options = {}) {
+  const { useOllama, allowCloud } = resolveRoutingFlags(options);
+
+  if (useOllama) {
     const localVec = await embedWithOllama(text, task);
     if (localVec && localVec.length === EMBEDDING_DIMS) {
       return localVec;
     }
-    console.warn('[llmRouter] Local embedding unavailable; skipping Gemini fallback to avoid mixing vector spaces.');
+    console.warn('[llmRouter] Local embedding unavailable; skipping Gemini fallback to avoid mixing vector spaces / leaking text.');
     return null;
   }
 
-  if (!ai) return null;
+  if (!allowCloud || !ai) return null;
 
   try {
     const response = await ai.models.embedContent({
@@ -501,10 +571,11 @@ async function callGroq120BJson(prompt) {
 
 /**
  * Predict PYQ Json
- * Primary: local Ollama -> Gemini/Groq failover
  */
-async function generatePredictionJson(prompt, contextLength = 0) {
-  if (ollamaBaseUrl) {
+async function generatePredictionJson(prompt, contextLength = 0, options = {}) {
+  const { useOllama, allowCloud } = resolveRoutingFlags(options);
+
+  if (useOllama) {
     console.log(`[llmRouter] Routing PYQ Prediction to local Ollama (${ollamaModel}, Context Length: ${contextLength})`);
     try {
       const raw = await callOllama(prompt, {
@@ -515,8 +586,15 @@ async function generatePredictionJson(prompt, contextLength = 0) {
       });
       return parseJsonSafe(raw);
     } catch (err) {
+      if (!allowCloud) {
+        throw new PrivacyBlockedError(`Local Ollama failed during PYQ prediction and cloud fallback is disabled (${err.message}).`);
+      }
       console.warn('[llmRouter] Ollama prediction failed, falling back to cloud...', err.message);
     }
+  }
+
+  if (!allowCloud) {
+    throw new PrivacyBlockedError('Local Ollama is not configured and cloud fallback is disabled for PYQ prediction.');
   }
 
   const preferGemini = contextLength > 4000 || !groq;
@@ -557,8 +635,9 @@ async function generatePredictionJson(prompt, contextLength = 0) {
 /**
  * Summarize raw text into bullet points
  */
-async function generateSummary(text) {
-  const prompt = `Summarize this message into short, casual WhatsApp bullet points like a classmate giving the TL;DR.
+async function generateSummary(text, options = {}) {
+  const { useOllama, allowCloud } = resolveRoutingFlags(options);
+  const prompt = `Summarize this message into short, casual group-chat bullet points like a classmate giving the TL;DR.
 Use "-" for bullets and single *asterisks* only if emphasizing something (never **double asterisks**). Keep only key points.
 
 Text:
@@ -566,13 +645,20 @@ ${text}
 
 Reply ONLY with the bullet points:`;
 
-  if (ollamaBaseUrl) {
+  if (useOllama) {
     try {
       const summary = await callOllama(prompt, { maxTokens: 600, temperature: 0.2, timeoutMs: 60000 });
       if (summary) return summary;
     } catch (err) {
+      if (!allowCloud) {
+        throw new PrivacyBlockedError(`Local Ollama failed during summarization and cloud fallback is disabled (${err.message}).`);
+      }
       console.warn('[llmRouter] Ollama summary failed, falling back to cloud:', err.message);
     }
+  }
+
+  if (!allowCloud) {
+    throw new PrivacyBlockedError('Local Ollama is not configured and cloud fallback is disabled for summarization.');
   }
 
   if (ai) {
@@ -597,6 +683,8 @@ Reply ONLY with the bullet points:`;
 }
 
 module.exports = {
+  PrivacyBlockedError,
+  resolveRoutingFlags,
   checkPromptGuard,
   fastExtractJson,
   generateAnswer,

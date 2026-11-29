@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabaseClient';
-
-const HARDCODED_CHAT_ID = process.env.NEXT_PUBLIC_GROUP_ID || '120363412429875166@g.us';
+import {
+  ensureTelegramDashboardSession,
+  fetchAuthenticatedDashboardData,
+} from '@/lib/telegramClientAuth';
+import TelegramLockState from '@/components/TelegramLockState';
 
 interface Note {
   id: string;
@@ -15,6 +17,7 @@ interface Note {
 export default function NotesPage() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [authBlocked, setAuthBlocked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openSubjects, setOpenSubjects] = useState<Record<string, boolean>>({});
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
@@ -23,24 +26,25 @@ export default function NotesPage() {
     async function fetchNotes() {
       try {
         setLoading(true);
-        const { data, error } = await supabase
-          .from('notes')
-          .select('id, subject, content, created_at')
-          .eq('chat_id', HARDCODED_CHAT_ID)
-          .order('created_at', { ascending: false });
-
-        if (error) throw error;
-        setNotes(data || []);
-
-        // Open all subjects by default initially
-        if (data) {
-          const uniqueSubjects = Array.from(new Set(data.map((n) => n.subject)));
-          const initialOpenState: Record<string, boolean> = {};
-          uniqueSubjects.forEach((sub) => {
-            initialOpenState[sub] = true;
-          });
-          setOpenSubjects(initialOpenState);
+        const auth = await ensureTelegramDashboardSession();
+        if (!auth.authenticated) {
+          setAuthBlocked(auth.error || 'Verification required.');
+          return;
         }
+
+        const payload = await fetchAuthenticatedDashboardData<{ notes: Note[] }>(
+          '/api/dashboard/notes',
+          auth.token
+        );
+        const data = payload.notes || [];
+        setNotes(data);
+
+        const uniqueSubjects = Array.from(new Set(data.map((n) => n.subject)));
+        const initialOpenState: Record<string, boolean> = {};
+        uniqueSubjects.forEach((sub) => {
+          initialOpenState[sub] = true;
+        });
+        setOpenSubjects(initialOpenState);
       } catch (err: any) {
         console.error('Error fetching notes:', err);
         setError(err.message || 'Failed to fetch notes.');
@@ -95,7 +99,12 @@ export default function NotesPage() {
     );
   }
 
-  // 2. Error State
+  // 2. Auth Lock State
+  if (authBlocked) {
+    return <TelegramLockState message={authBlocked} />;
+  }
+
+  // 3. Error State
   if (error) {
     return (
       <div className="glass-panel border-red-500/20 p-8 text-center max-w-lg mx-auto glow-red mt-12">

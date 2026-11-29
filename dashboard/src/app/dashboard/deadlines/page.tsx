@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabaseClient';
-
-const HARDCODED_CHAT_ID = process.env.NEXT_PUBLIC_GROUP_ID || '120363412429875166@g.us';
+import {
+  ensureTelegramDashboardSession,
+  fetchAuthenticatedDashboardData,
+} from '@/lib/telegramClientAuth';
+import TelegramLockState from '@/components/TelegramLockState';
 
 interface Deadline {
   id: string;
@@ -17,20 +19,23 @@ interface Deadline {
 export default function DeadlinesPage() {
   const [deadlines, setDeadlines] = useState<Deadline[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [authBlocked, setAuthBlocked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchDeadlines() {
       try {
         setLoading(true);
-        const { data, error } = await supabase
-          .from('deadlines')
-          .select('id, due_date, description, original_text, reminder_sent, created_at')
-          .eq('chat_id', HARDCODED_CHAT_ID)
-          .order('due_date', { ascending: true });
-
-        if (error) throw error;
-        setDeadlines(data || []);
+        const auth = await ensureTelegramDashboardSession();
+        if (!auth.authenticated) {
+          setAuthBlocked(auth.error || 'Verification required.');
+          return;
+        }
+        const payload = await fetchAuthenticatedDashboardData<{ deadlines: Deadline[] }>(
+          '/api/dashboard/deadlines',
+          auth.token
+        );
+        setDeadlines(payload.deadlines || []);
       } catch (err: any) {
         console.error('Error fetching deadlines:', err);
         setError(err.message || 'Failed to fetch deadlines.');
@@ -128,7 +133,12 @@ export default function DeadlinesPage() {
     );
   }
 
-  // 2. Error State
+  // 2. Auth Lock State
+  if (authBlocked) {
+    return <TelegramLockState message={authBlocked} />;
+  }
+
+  // 3. Error State
   if (error) {
     return (
       <div className="glass-panel border-red-500/20 p-8 text-center max-w-lg mx-auto glow-red mt-12">

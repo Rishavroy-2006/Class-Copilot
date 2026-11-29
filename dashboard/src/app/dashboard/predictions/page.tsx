@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabaseClient';
-
-const HARDCODED_CHAT_ID = process.env.NEXT_PUBLIC_GROUP_ID || '120363412429875166@g.us';
+import {
+  ensureTelegramDashboardSession,
+  fetchAuthenticatedDashboardData,
+} from '@/lib/telegramClientAuth';
+import TelegramLockState from '@/components/TelegramLockState';
 
 interface PredictedTopic {
   topic: string;
@@ -23,20 +25,23 @@ interface Prediction {
 export default function PredictionsPage() {
   const [predictions, setPredictions] = useState<Prediction[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [authBlocked, setAuthBlocked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchPredictions() {
       try {
         setLoading(true);
-        const { data, error } = await supabase
-          .from('predictions')
-          .select('id, subject, predicted_topics, papers_analyzed, created_at')
-          .eq('chat_id', HARDCODED_CHAT_ID)
-          .order('created_at', { ascending: false });
-
-        if (error) throw error;
-        setPredictions(data || []);
+        const auth = await ensureTelegramDashboardSession();
+        if (!auth.authenticated) {
+          setAuthBlocked(auth.error || 'Verification required.');
+          return;
+        }
+        const payload = await fetchAuthenticatedDashboardData<{ predictions: Prediction[] }>(
+          '/api/dashboard/predictions',
+          auth.token
+        );
+        setPredictions(payload.predictions || []);
       } catch (err: any) {
         console.error('Error fetching predictions:', err);
         setError(err.message || 'Failed to fetch predictions.');
@@ -73,7 +78,12 @@ export default function PredictionsPage() {
     );
   }
 
-  // 2. Error State
+  // 2. Auth Lock State
+  if (authBlocked) {
+    return <TelegramLockState message={authBlocked} />;
+  }
+
+  // 3. Error State
   if (error) {
     return (
       <div className="glass-panel border-red-500/20 p-8 text-center max-w-lg mx-auto glow-red mt-12">

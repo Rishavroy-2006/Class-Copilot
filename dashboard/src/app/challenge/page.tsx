@@ -1,7 +1,16 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import {
+  ensureTelegramDashboardSession,
+  fetchAuthenticatedDashboardData,
+} from "@/lib/telegramClientAuth";
+
+const FALLBACK_DEMO_CONCEPTS = [
+  { id: 1, subject: "Operating Systems (Demo)" },
+  { id: 2, subject: "Database Management Systems (Demo)" },
+  { id: 3, subject: "Computer Networks (Demo)" },
+];
 
 export default function ChallengePage() {
   const [concepts, setConcepts] = useState<{ id: number, subject: string }[]>([]);
@@ -127,14 +136,29 @@ export default function ChallengePage() {
 
   useEffect(() => {
     async function init() {
-      const [{ data }, sessionRes] = await Promise.all([
-        supabase.from('notes').select('id, subject'),
+      const [auth, sessionRes] = await Promise.all([
+        ensureTelegramDashboardSession(),
         fetch('/api/socratic/session').then(r => r.ok ? r.json() : null).catch(() => null),
       ]);
-      if (data) {
-        const unique = Array.from(new Map(data.map(item => [item.subject, item])).values());
-        setConcepts(unique);
+
+      if (auth.authenticated) {
+        try {
+          const payload = await fetchAuthenticatedDashboardData<{ concepts: { id: number; subject: string }[] }>(
+            '/api/dashboard/concepts',
+            auth.token
+          );
+          if (payload.concepts?.length) {
+            setConcepts(payload.concepts);
+          } else {
+            setConcepts(FALLBACK_DEMO_CONCEPTS);
+          }
+        } catch {
+          setConcepts(FALLBACK_DEMO_CONCEPTS);
+        }
+      } else {
+        setConcepts(FALLBACK_DEMO_CONCEPTS);
       }
+
       if (sessionRes?.studentId) {
         setStudentId(sessionRes.studentId);
       }

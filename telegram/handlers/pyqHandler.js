@@ -1,14 +1,19 @@
 // handlers/pyqHandler.js
 const pdfParse = require('pdf-parse');
 const supabase = require('../../supabaseClient');
-const { fastExtractJson, generatePredictionJson } = require('../../llmRouter');
+const { fastExtractJson, generatePredictionJson, PrivacyBlockedError } = require('../../llmRouter');
 const { safeReplyMarkdown } = require('../safeReply');
 const { renderPdfPage, cleanExtractedText } = require('../../textCleaner');
+const { redactPii, guardUntrustedInput, sanitizeCorpusDelimiters } = require('../securityGuard');
+const { getGroupSettings } = require('../groupSettings');
 
 async function handlePyq(bot, ctx, text) {
   const msg = ctx.message;
   const chatId = String(ctx.chat.id);
   const doc = msg.document;
+  const settings = await getGroupSettings(chatId);
+  const privacyMode = settings.llm_privacy_mode;
+  const allowCloudGuard = privacyMode !== 'local_only';
 
   // SCENARIO 1: Uploading a PYQ document explicitly
   if (doc) {
@@ -40,6 +45,17 @@ async function handlePyq(bot, ctx, text) {
       return;
     }
 
+    const guard = await guardUntrustedInput(rawText, { allowCloudGuard, threshold: 0.75 });
+    if (guard.blocked) {
+      await ctx.reply(`🛡️ Blocked suspicious prompt-injection text in past paper (${guard.matchedPattern}).`, {
+        reply_to_message_id: msg?.message_id
+      });
+      return;
+    }
+    if (settings.pii_redaction) {
+      rawText = redactPii(rawText).sanitizedText;
+    }
+
     // Extract subject
     const promptForSubject = `Extract the specific academic course or subject name from this text. Ignore 'PYQ' or commands.
 Filename: ${filename}
@@ -49,8 +65,15 @@ Return JSON in format: {"subject": "Subject Name", "year": "2023 or unknown"}`;
 
     let subjectInfo = { subject: 'Unknown', year: 'unknown' };
     try {
-      subjectInfo = await fastExtractJson(promptForSubject);
+      subjectInfo = await fastExtractJson(promptForSubject, { privacyMode });
     } catch (e) {
+      if (e instanceof PrivacyBlockedError || e?.code === 'PRIVACY_CLOUD_BLOCKED') {
+        return safeReplyMarkdown(
+          ctx,
+          '🔒 *Local AI is offline.* Under *Strict Local Only* mode, PYQ analysis refused to use cloud APIs. Admin can change mode via `/privacy`.',
+          { reply_to_message_id: msg?.message_id }
+        );
+      }
       console.error('[pyqHandler] Failed to extract subject:', e);
     }
 
@@ -76,9 +99,17 @@ Return JSON in format: {"subject": "Subject Name"}`;
   let subject = clean || 'Unknown';
   if (!clean || clean.length < 2) {
     try {
-      const res = await fastExtractJson(promptForSubject);
+      const res = await fastExtractJson(promptForSubject, { privacyMode });
       if (res.subject) subject = res.subject;
-    } catch (e) {}
+    } catch (e) {
+      if (e instanceof PrivacyBlockedError || e?.code === 'PRIVACY_CLOUD_BLOCKED') {
+        return safeReplyMarkdown(
+          ctx,
+          '🔒 *Local AI is offline.* Under *Strict Local Only* mode, PYQ prediction refused to use cloud APIs. Admin can change mode via `/privacy`.',
+          { reply_to_message_id: msg?.message_id }
+        );
+      }
+    }
   }
 
   if (subject === 'Unknown') {
@@ -88,7 +119,7 @@ Return JSON in format: {"subject": "Subject Name"}`;
     return;
   }
 
-  await runPredictionForSubject(bot, ctx, chatId, subject);
+  await runPredictionForSubject(bot, ctx, chatId, subject, { privacyMode });
 }
 
 async function processPyqText(bot, ctx, subject, year, rawText) {
@@ -120,7 +151,7 @@ async function processPyqText(bot, ctx, subject, year, rawText) {
   });
 }
 
-async function runPredictionForSubject(bot, ctx, chatId, subject) {
+async function runPredictionForSubject(bot, ctx, chatId, subject, { privacyMode = 'cloud_fallback' } = {}) {
   const { data: allPapers, error: fetchErr } = await supabase
     .from('past_papers')
     .select('raw_text, year')
@@ -145,7 +176,9 @@ async function runPredictionForSubject(bot, ctx, chatId, subject) {
     reply_to_message_id: ctx.message?.message_id
   });
 
-  const concatenatedText = allPapers.map(p => `---PAPER (${p.year})---\n${p.raw_text}`).join('\n\n');
+  const concatenatedText = allPapers
+    .map(p => `---PAPER (${p.year})---\n${sanitizeCorpusDelimiters(p.raw_text)}`)
+    .join('\n\n');
   const contextLength = concatenatedText.length;
 
   const predictPrompt = `You are an expert exam predictor analyzing past year university exam papers.
@@ -169,7 +202,7 @@ Return a valid JSON object in the following format exactly:
 `;
 
   try {
-    const predictionObj = await generatePredictionJson(predictPrompt, contextLength);
+    const predictionObj = await generatePredictionJson(predictPrompt, contextLength, { privacyMode });
 
     await supabase.from('predictions').delete().eq('chat_id', chatId).ilike('subject', subject);
     await supabase.from('predictions').insert([{
@@ -198,6 +231,13 @@ Return a valid JSON object in the following format exactly:
       reply_to_message_id: ctx.message?.message_id
     });
   } catch (err) {
+    if (err instanceof PrivacyBlockedError || err?.code === 'PRIVACY_CLOUD_BLOCKED') {
+      return safeReplyMarkdown(
+        ctx,
+        '🔒 *Local AI is offline.* Under *Strict Local Only* mode, PYQ prediction refused to use cloud APIs. Admin can change mode via `/privacy`.',
+        { reply_to_message_id: ctx.message?.message_id }
+      );
+    }
     console.error('[pyqHandler] LLM Prediction failed:', err);
     await ctx.reply("Couldn't finish checking those papers right now, try again in a bit.", {
       reply_to_message_id: ctx.message?.message_id

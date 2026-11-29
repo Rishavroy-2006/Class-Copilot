@@ -98,7 +98,7 @@ function ruleBasedClassify(text, msg) {
 // ---------------------------------------------------------------------------
 // LLM fallback
 // ---------------------------------------------------------------------------
-async function llmClassify(text) {
+async function llmClassify(text, { privacyMode = 'cloud_fallback' } = {}) {
   const prompt = `You are classifying a college class group chat message. Reply with EXACTLY one word from: NOTE, DEADLINE, QUESTION, NOISE, PYQ.
 
 Definitions:
@@ -113,7 +113,7 @@ Message: ${text}
 Reply with only the single category word.`;
 
   try {
-    const raw = (await generateShortClassification(prompt))?.trim().toUpperCase();
+    const raw = (await generateShortClassification(prompt, { privacyMode }))?.trim().toUpperCase();
     if (raw) {
       const match = CATEGORIES.find(c => raw.includes(c));
       if (match) return match;
@@ -125,10 +125,10 @@ Reply with only the single category word.`;
   return 'NOISE';
 }
 
-async function classifyMessage(text, msg) {
+async function classifyMessage(text, msg, options = {}) {
   const ruleResult = ruleBasedClassify(text, msg);
   if (ruleResult) return { category: ruleResult, method: 'rule' };
-  const llmResult = await llmClassify(text);
+  const llmResult = await llmClassify(text, options);
   return { category: llmResult, method: 'llm' };
 }
 

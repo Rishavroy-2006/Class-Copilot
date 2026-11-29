@@ -15,8 +15,8 @@
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   
-  <!-- Supabase JS CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Telegram Mini App SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
   <!-- Tailwind Custom Configuration -->
   <script>
@@ -124,9 +124,9 @@
           <span id="demo-indicator-text" class="hidden sm:inline">Live Database</span>
         </div>
         
-        <button id="toggle-datasource" onclick="toggleDataSource()" class="text-xs font-semibold text-text-primary hover:text-orange-400 border border-border-subtle hover:border-orange-500/30 px-3 py-1.5 rounded-full transition-all duration-300 bg-white/2 whitespace-nowrap">
-          Demo Mode
-        </button>
+        <a href="/demo" class="text-xs font-semibold text-text-primary hover:text-wa-green border border-border-subtle hover:border-wa-green/30 px-3 py-1.5 rounded-full transition-all duration-300 bg-white/2 whitespace-nowrap">
+          🧪 Interactive Demo (No DB)
+        </a>
 
         <a href="/" aria-label="Back to home" class="text-xs font-semibold text-text-secondary hover:text-text-primary border border-border-subtle hover:border-white/10 px-3 py-1.5 rounded-full transition-all duration-300 whitespace-nowrap">
           ← Back
@@ -253,13 +253,9 @@
     </div>
   </footer>
 
-  <!-- Simulation JS Logic -->
+  <!-- Verified Mini App Data Logic -->
   <script>
-    // Supabase config
-    let supabaseClient = null;
-    const HARDCODED_CHAT_ID = '120363412429875166@g.us';
-
-    // Toggle subjects accordion state
+    let telegramSessionToken = null;
     const openSubjects = {};
 
     window.toggleSubject = function(subject) {
@@ -597,27 +593,24 @@
         return;
       }
 
-      // Live DB Mode
-      if (!supabaseClient) {
-        showError('notes-container', 'Supabase Client failed to initialize. Check console.');
-        showError('deadlines-container', 'Supabase Client failed to initialize. Check console.');
-        showError('predictions-container', 'Supabase Client failed to initialize. Check console.');
+      // Live Verified Telegram API Mode
+      if (!telegramSessionToken) {
+        showLockBanner('notes-container');
+        showLockBanner('deadlines-container');
+        showLockBanner('predictions-container');
         return;
       }
 
+      const authHeaders = { 'Authorization': `Bearer ${telegramSessionToken}` };
+
       // Fetch Notes
       try {
-        const { data, error } = await supabaseClient
-          .from('notes')
-          .select('id, subject, content, created_at')
-          .eq('chat_id', HARDCODED_CHAT_ID)
-          .order('created_at', { ascending: false });
+        const res = await fetch('/api/dashboard/notes', { headers: authHeaders, cache: 'no-store' });
+        const payload = await res.json();
+        if (currentLoadId !== globalLoadId) return;
+        if (!res.ok) throw new Error(payload.error || 'Failed to verify session');
 
-        if (currentLoadId !== globalLoadId) return; // Abort if newer load exists
-
-        if (error) throw error;
-        notesData = data || [];
-        
+        notesData = payload.notes || [];
         notesData.forEach(note => {
           if (openSubjects[note.subject] === undefined) {
             openSubjects[note.subject] = true;
@@ -630,58 +623,63 @@
           renderNotes();
         }
       } catch (err) {
-        console.error('Live DB Notes fetch failed:', err);
+        console.error('Verified Notes fetch failed:', err);
         showErrorWithDemoOption('notes-container', err.message);
         return;
       }
 
       // Fetch Deadlines
       try {
-        const { data, error } = await supabaseClient
-          .from('deadlines')
-          .select('id, due_date, description, original_text, reminder_sent, created_at')
-          .eq('chat_id', HARDCODED_CHAT_ID)
-          .order('due_date', { ascending: true });
+        const res = await fetch('/api/dashboard/deadlines', { headers: authHeaders, cache: 'no-store' });
+        const payload = await res.json();
+        if (currentLoadId !== globalLoadId) return;
+        if (!res.ok) throw new Error(payload.error || 'Failed to fetch deadlines');
 
-        if (currentLoadId !== globalLoadId) return; // Abort if newer load exists
-
-        if (error) throw error;
-        deadlinesData = data || [];
-
+        deadlinesData = payload.deadlines || [];
         if (deadlinesData.length === 0) {
           showEmpty('deadlines-container', 'deadlines');
         } else {
           renderDeadlines();
         }
       } catch (err) {
-        console.error('Live DB Deadlines fetch failed:', err);
+        console.error('Verified Deadlines fetch failed:', err);
         showErrorWithDemoOption('deadlines-container', err.message);
         return;
       }
 
       // Fetch Predictions
       try {
-        const { data, error } = await supabaseClient
-          .from('predictions')
-          .select('id, subject, predicted_topics, papers_analyzed, created_at')
-          .eq('chat_id', HARDCODED_CHAT_ID)
-          .order('created_at', { ascending: false });
+        const res = await fetch('/api/dashboard/predictions', { headers: authHeaders, cache: 'no-store' });
+        const payload = await res.json();
+        if (currentLoadId !== globalLoadId) return;
+        if (!res.ok) throw new Error(payload.error || 'Failed to fetch predictions');
 
-        if (currentLoadId !== globalLoadId) return; // Abort if newer load exists
-
-        if (error) throw error;
-        predictionsData = data || [];
-
+        predictionsData = payload.predictions || [];
         if (predictionsData.length === 0) {
           showEmpty('predictions-container', 'predictions');
         } else {
           renderPredictions();
         }
       } catch (err) {
-        console.error('Live DB Predictions fetch failed:', err);
+        console.error('Verified Predictions fetch failed:', err);
         showErrorWithDemoOption('predictions-container', err.message);
         return;
       }
+    }
+
+    function showLockBanner(containerId) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = `
+        <div class="glass-panel border border-wa-green/20 p-8 text-center max-w-lg mx-auto rounded-2xl mt-8">
+          <div class="text-4xl mb-4">🔐</div>
+          <h3 class="font-display font-bold text-xl text-text-primary mb-2">Telegram Group Verification Required</h3>
+          <p class="text-sm text-text-secondary leading-relaxed mb-6">
+            Public database reads are disabled. Open <code class="text-wa-green">/dashboard</code> inside your Telegram study group to authenticate, or explore the zero-database interactive demo below.
+          </p>
+          <a href="/demo" class="inline-block px-5 py-2.5 bg-wa-green text-black font-semibold rounded-xl text-sm hover:opacity-90 transition-opacity">
+            Launch Interactive Demo (Zero DB) →
+          </a>
+        </div>`;
     }
 
     // Specialized error function that offers Demo Mode fallback
@@ -696,9 +694,9 @@
             <button onclick="loadAllData()" class="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 hover:border-red-500/50 rounded-lg text-xs font-semibold text-red-400 transition-all duration-300">
               Retry DB Connect
             </button>
-            <button onclick="useDemoMode()" class="px-4 py-2 bg-wa-green/10 hover:bg-wa-green/20 border border-wa-green/30 hover:border-wa-green/50 rounded-lg text-xs font-semibold text-wa-green transition-all duration-300">
-              Use Simulated Data
-            </button>
+            <a href="/demo" class="px-4 py-2 bg-wa-green/10 hover:bg-wa-green/20 border border-wa-green/30 hover:border-wa-green/50 rounded-lg text-xs font-semibold text-wa-green transition-all duration-300">
+              Open Standalone Demo (No DB)
+            </a>
           </div>
         </div>`;
     }
@@ -893,20 +891,45 @@
       container.innerHTML = html;
     }
 
-    // Bootstrapping
+    // Bootstrapping via Telegram Mini App initData
     document.addEventListener("DOMContentLoaded", async () => {
       try {
-        const res = await fetch('/api/env');
-        if (res.ok) {
-          const env = await res.json();
-          if (env.supabaseUrl && env.supabaseKey) {
-            supabaseClient = supabase.createClient(env.supabaseUrl, env.supabaseKey);
-          } else {
-            console.warn("Supabase credentials missing from /api/env");
+        const webApp = window.Telegram && window.Telegram.WebApp;
+        if (webApp) {
+          webApp.ready && webApp.ready();
+          webApp.expand && webApp.expand();
+        }
+
+        const initData = webApp && webApp.initData ? webApp.initData : '';
+        const params = new URLSearchParams(window.location.search);
+        const queryChatId = params.get('chat_id') || null;
+        const storedToken = window.sessionStorage.getItem('cc_tg_bearer');
+
+        if (initData) {
+          const authRes = await fetch('/api/telegram/auth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ initData, chatId: queryChatId }),
+          });
+          const authData = await authRes.json();
+          if (authRes.ok && authData.authenticated && authData.sessionToken) {
+            telegramSessionToken = authData.sessionToken;
+            window.sessionStorage.setItem('cc_tg_bearer', authData.sessionToken);
+            const indicatorText = document.getElementById('demo-indicator-text');
+            if (indicatorText) indicatorText.innerText = 'Verified Telegram Group';
+          }
+        } else if (storedToken) {
+          const checkRes = await fetch('/api/telegram/auth', {
+            headers: { 'Authorization': `Bearer ${storedToken}` }
+          });
+          if (checkRes.ok) {
+            telegramSessionToken = storedToken;
+            const indicatorText = document.getElementById('demo-indicator-text');
+            if (indicatorText) indicatorText.innerText = 'Verified Telegram Group';
           }
         }
       } catch (e) {
-        console.error("Failed to fetch environment variables:", e);
+        console.error("Failed to verify Telegram Mini App session:", e);
       }
       loadAllData();
     });

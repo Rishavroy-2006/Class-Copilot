@@ -13,13 +13,22 @@ create table if not exists public.notes (
   subject text not null,
   content text not null,
   content_hash text not null,
-  embedding vector(768), -- Dimension 768 matching gemini-embedding-001
+  uploader_hash text,
+  expires_at timestamp with time zone default (timezone('utc'::text, now()) + interval '120 days'),
+  embedding vector(768), -- Dimension 768 matching gemini-embedding-001 / nomic-embed-text
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
--- Index for fast filtering by chat
+-- Idempotent privacy columns for existing deployments
+alter table public.notes add column if not exists uploader_hash text;
+alter table public.notes add column if not exists expires_at timestamp with time zone default (timezone('utc'::text, now()) + interval '120 days');
+
+-- Indexes for fast chat, dedup, self-erasure, and active-retention queries
 create index if not exists idx_notes_chat_id on public.notes(chat_id);
+create index if not exists idx_notes_chat_created on public.notes(chat_id, created_at desc);
 create index if not exists idx_notes_content_hash on public.notes(chat_id, content_hash);
+create index if not exists idx_notes_chat_uploader on public.notes(chat_id, uploader_hash) where uploader_hash is not null;
+create index if not exists idx_notes_expires_at on public.notes(expires_at) where expires_at is not null;
 
 -- 2. Create Deadlines Table
 create table if not exists public.deadlines (
@@ -58,10 +67,11 @@ create table if not exists public.predictions (
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
--- Index for predictions
+-- Index for predictions & partial index for pending deadline reminders
 create index if not exists idx_predictions_chat_sub on public.predictions(chat_id, subject);
+create index if not exists idx_deadlines_pending_due on public.deadlines(due_date) where reminder_sent = false;
 
--- 5. Create RPC match_notes function for pgvector similarity search
+-- 5. Create RPC match_notes function for pgvector similarity search (SECURITY INVOKER, non-expired rows only)
 drop function if exists public.match_notes(vector, text, double precision, integer);
 create or replace function public.match_notes (
   query_embedding vector(768),
@@ -77,6 +87,8 @@ returns table (
   similarity float
 )
 language plpgsql
+security invoker
+set search_path = public, extensions
 as $$
 begin
   return query
@@ -88,30 +100,31 @@ begin
     1 - (notes.embedding <=> query_embedding) as similarity
   from public.notes
   where notes.chat_id = match_chat_id
+    and (notes.expires_at is null or notes.expires_at > timezone('utc'::text, now()))
     and 1 - (notes.embedding <=> query_embedding) > match_threshold
   order by notes.embedding <=> query_embedding
   limit match_count;
 end;
 $$;
 
--- Enable Row Level Security (RLS) bypass or grant read/write access to anon/service_role
--- Grant permissions for backend access
+-- Restrict RPC execution strictly to service_role (no anon/authenticated Data API invocation)
+revoke all on function public.match_notes(vector, text, double precision, integer) from public, anon, authenticated;
+grant execute on function public.match_notes(vector, text, double precision, integer) to service_role;
+
+-- Enable Row Level Security (RLS) across all application tables
 alter table public.notes enable row level security;
 alter table public.deadlines enable row level security;
 alter table public.past_papers enable row level security;
 alter table public.predictions enable row level security;
 
--- Create permissive policies for anon/authenticated users to read (for dashboard display)
--- and restrict write/full control exclusively to service_role (backend bot & server API routes)
+-- Drop legacy permissive public read policies (enforces Telegram Mini App initData auth via backend service_role)
 drop policy if exists "Allow public read access to notes" on public.notes;
 drop policy if exists "Allow public read access to deadlines" on public.deadlines;
 drop policy if exists "Allow public read access to past_papers" on public.past_papers;
 drop policy if exists "Allow public read access to predictions" on public.predictions;
 
-create policy "Allow public read access to notes" on public.notes for select to anon, authenticated using (true);
-create policy "Allow public read access to deadlines" on public.deadlines for select to anon, authenticated using (true);
-create policy "Allow public read access to past_papers" on public.past_papers for select to anon, authenticated using (true);
-create policy "Allow public read access to predictions" on public.predictions for select to anon, authenticated using (true);
+-- Least-privilege Data API posture: revoke direct table grants from anon/authenticated
+revoke all on table public.notes, public.deadlines, public.past_papers, public.predictions from anon, authenticated;
 
 drop policy if exists "Allow service_role full control on notes" on public.notes;
 drop policy if exists "Allow service_role full control on deadlines" on public.deadlines;
@@ -142,6 +155,7 @@ CREATE TABLE if not exists public.challenges (
 
 -- RLS for challenges: strictly restricted to backend server API routes (service_role)
 alter table public.challenges enable row level security;
+revoke all on table public.challenges from anon, authenticated;
 drop policy if exists "Allow public read access to challenges" on public.challenges;
 drop policy if exists "Allow public insert access to challenges" on public.challenges;
 drop policy if exists "Allow public update access to challenges" on public.challenges;
@@ -156,5 +170,22 @@ CREATE TABLE if not exists public.socratic_settings (
 );
 
 alter table public.socratic_settings enable row level security;
+revoke all on table public.socratic_settings from anon, authenticated;
 drop policy if exists "Allow service_role full control on socratic_settings" on public.socratic_settings;
 create policy "Allow service_role full control on socratic_settings" on public.socratic_settings for all to service_role using (true) with check (true);
+
+-- 8. Create Per-Group Privacy & Capture Settings Table (Telegram groups)
+CREATE TABLE if not exists public.group_settings (
+  chat_id TEXT PRIMARY KEY,
+  llm_privacy_mode TEXT NOT NULL DEFAULT 'cloud_only' CHECK (llm_privacy_mode IN ('cloud_only', 'cloud_fallback', 'local_only')),
+  capture_mode TEXT NOT NULL DEFAULT 'privacy_strict' CHECK (capture_mode IN ('privacy_strict', 'auto_capture')),
+  pii_redaction BOOLEAN NOT NULL DEFAULT true,
+  retention_days INTEGER NOT NULL DEFAULT 120 CHECK (retention_days BETWEEN 1 AND 365),
+  updated_by_hash TEXT,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+alter table public.group_settings enable row level security;
+revoke all on table public.group_settings from anon, authenticated;
+drop policy if exists "Allow service_role full control on group_settings" on public.group_settings;
+create policy "Allow service_role full control on group_settings" on public.group_settings for all to service_role using (true) with check (true);

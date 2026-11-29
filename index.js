@@ -5,7 +5,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '.env'), quiet: true })
 
 const args = process.argv.slice(2);
 const runWhatsappOnly = args.includes('--whatsapp');
-const runTelegramOnly = args.includes('--telegram');
+const runBoth = args.includes('--both');
 
 const children = new Set();
 let isShuttingDown = false;
@@ -45,18 +45,25 @@ function launchBot(name, scriptPath, extraEnv = {}, crashTimestamps = []) {
 }
 
 if (runWhatsappOnly) {
+  console.log('[launcher] Starting archived WhatsApp bot (--whatsapp)...');
   launchBot('WhatsApp', 'whatsapp/index.js');
-} else if (runTelegramOnly) {
-  launchBot('Telegram', 'telegram/index.js');
+} else if (runBoth) {
+  console.log('[launcher] Starting both Telegram and archived WhatsApp bots...');
+  if (process.env.TELEGRAM_BOT_TOKEN) {
+    launchBot('Telegram', 'telegram/index.js', {
+      TELEGRAM_PORT: process.env.TELEGRAM_PORT || '10001',
+    });
+  }
+  launchBot('WhatsApp', 'whatsapp/index.js');
 } else {
-  console.log('[launcher] Starting both WhatsApp and Telegram bots...');
-  launchBot('WhatsApp', 'whatsapp/index.js');
+  console.log('[launcher] Starting Class Copilot Telegram Bot (WhatsApp bridge isolated in whatsapp/)...');
   if (process.env.TELEGRAM_BOT_TOKEN) {
     launchBot('Telegram', 'telegram/index.js', {
       TELEGRAM_PORT: process.env.TELEGRAM_PORT || '10001',
     });
   } else {
-    console.warn('[launcher] TELEGRAM_BOT_TOKEN not set — skipping Telegram bot.');
+    console.error('[launcher] TELEGRAM_BOT_TOKEN not set in .env!');
+    process.exit(1);
   }
 }
 

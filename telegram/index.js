@@ -12,7 +12,8 @@ const { handleSummary } = require('./handlers/summaryHandler');
 const { handlePyq } = require('./handlers/pyqHandler');
 const { safeReplyMarkdown } = require('./safeReply');
 const { warmUpOllama } = require('../llmRouter');
-const { warmAllTelegramCaches, loadAndWarmChatCag, getCagStats } = require('./cagCache');
+const { warmAllTelegramCaches, loadAndWarmChatCag, getCagStats, invalidateChatCag } = require('./cagCache');
+const { getGroupSettings, updateGroupSettings, hashUploaderId } = require('./groupSettings');
 
 if (!process.env.TELEGRAM_BOT_TOKEN) {
   console.error('❌ TELEGRAM_BOT_TOKEN is missing in .env!');
@@ -37,15 +38,53 @@ const bot = new Bot(process.env.TELEGRAM_BOT_TOKEN, {
   },
 });
 
-// Enforce Group-Only Execution
+// Allow /start in private chats ONLY to launch verified group Mini App dashboards;
+// enforce Group-Only Execution for all note/Q&A/bot features.
 bot.use(async (ctx, next) => {
   const type = ctx.chat?.type;
   if (!type || (type !== 'group' && type !== 'supergroup')) {
     if (type === 'private') {
+      const text = ctx.message?.text || '';
+      const dashboardUrl = process.env.NEXT_PUBLIC_DASHBOARD_URL || process.env.WEBAPP_URL || 'https://classcopilot.vercel.app';
+      const dashMatch = text.match(/^\/start(?:@\w+)?\s+dash_(-?\d+)/);
+      if (dashMatch) {
+        const targetChatId = dashMatch[1];
+        try {
+          const member = await bot.api.getChatMember(targetChatId, ctx.from.id);
+          const allowed = ['creator', 'administrator', 'member', 'restricted'].includes(member?.status) && member?.is_member !== false;
+          if (!allowed) {
+            return ctx.reply('⛔ You are not currently a member of that Telegram group.');
+          }
+          const targetUrl = `${dashboardUrl.replace(/\/+$/, '')}/dashboard/notes?chat_id=${encodeURIComponent(targetChatId)}`;
+          return ctx.reply(
+            '🔐 *Verified Group Member*\n\nTap below to open your group dashboard securely via Telegram Mini App:',
+            {
+              parse_mode: 'Markdown',
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: '🚀 Open Verified Group Dashboard', web_app: { url: targetUrl } }],
+                  [{ text: '🧪 Open Public Interactive Demo (No DB)', url: `${dashboardUrl.replace(/\/+$/, '')}/demo` }],
+                ],
+              },
+            }
+          );
+        } catch (err) {
+          console.warn('[Telegram] Private /start membership check failed:', err.message);
+          return ctx.reply('Could not verify your membership for that group. Please run /dashboard inside your group chat.');
+        }
+      }
+
       await ctx.reply(
         "👋 *Hey! Class Copilot is designed for college group chats.*\n\n" +
-        "Add me to your class or study group and make me an admin so I can save notes, track deadlines, answer questions from class materials, and predict exam topics.",
-        { parse_mode: 'Markdown' }
+        "Add me to your class or study group (with BotFather Privacy Mode ON so I never see casual chat), then use `/save`, `/ask`, `/deadline`, or `@mention` me!",
+        {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '🧪 Try Standalone Demo (No DB)', url: `${dashboardUrl.replace(/\/+$/, '')}/demo` },
+            ]],
+          },
+        }
       );
     }
     return;
@@ -136,57 +175,136 @@ bot.command('summarize', async (ctx) => {
   await handleSummary(bot, ctx, target);
 });
 
-// Pending two-step /cag prompts (when user taps /cag and Telegram sends it immediately)
-const CAG_PROMPT_TTL_MS = 5 * 60 * 1000;
-const pendingCagQuestions = new Map(); // `${chatId}:${userId}` -> expiresAt
-const cagPromptMsgIds = new Map(); // botMessageId -> expiresAt
+// Pending two-step ForceReply prompts (for Privacy Mode ON & quick mobile slash taps)
+const PROMPT_TTL_MS = 5 * 60 * 1000;
+const pendingActionPrompts = new Map(); // `${chatId}:${userId}` -> { action, expiresAt }
+const promptMsgActions = new Map(); // botMessageId -> { action, expiresAt }
 
-function markPendingCagPrompt(chatId, userId, botMessageId) {
-  const expiresAt = Date.now() + CAG_PROMPT_TTL_MS;
-  if (userId) pendingCagQuestions.set(`${chatId}:${userId}`, expiresAt);
-  if (botMessageId) cagPromptMsgIds.set(botMessageId, expiresAt);
+function markPendingActionPrompt(chatId, userId, botMessageId, action = 'cag') {
+  const expiresAt = Date.now() + PROMPT_TTL_MS;
+  if (userId) pendingActionPrompts.set(`${chatId}:${userId}`, { action, expiresAt });
+  if (botMessageId) promptMsgActions.set(botMessageId, { action, expiresAt });
 }
 
-function consumePendingCagPrompt(chatId, userId, replyToMessageId) {
+function consumePendingActionPrompt(chatId, userId, replyToMessageId) {
   const now = Date.now();
   const userKey = userId ? `${chatId}:${userId}` : null;
-  const userExp = userKey ? pendingCagQuestions.get(userKey) : null;
-  const msgExp = replyToMessageId ? cagPromptMsgIds.get(replyToMessageId) : null;
+  const userEntry = userKey ? pendingActionPrompts.get(userKey) : null;
+  const msgEntry = replyToMessageId ? promptMsgActions.get(replyToMessageId) : null;
 
-  const matched = Boolean((userExp && userExp > now) || (msgExp && msgExp > now));
-  if (userKey) pendingCagQuestions.delete(userKey);
-  if (replyToMessageId) cagPromptMsgIds.delete(replyToMessageId);
-  return matched;
+  let action = null;
+  if (msgEntry && msgEntry.expiresAt > now) action = msgEntry.action;
+  else if (userEntry && userEntry.expiresAt > now) action = userEntry.action;
+
+  if (userKey) pendingActionPrompts.delete(userKey);
+  if (replyToMessageId) promptMsgActions.delete(replyToMessageId);
+  return action;
 }
 
-// Command: /cag (Tap /cag to open ForceReply question box + show status, or /cag <question>)
-bot.command('cag', async (ctx) => {
+async function isGroupAdmin(ctx, chatId, userId) {
+  if (!userId) return false;
+  if (ctx.chat?.type !== 'group' && ctx.chat?.type !== 'supergroup') return true;
+  try {
+    const admins = await ctx.api.getChatAdministrators(chatId);
+    return admins.some((a) => a.user.id === userId);
+  } catch (err) {
+    console.warn('[Telegram] Admin check failed:', err.message);
+    return false;
+  }
+}
+
+function formatPrivacySummary(settings) {
+  const aiLabel =
+    settings.llm_privacy_mode === 'local_only'
+      ? '🔒 Strict Local Only (Fail-Closed, Zero Cloud)'
+      : settings.llm_privacy_mode === 'cloud_fallback'
+      ? '⚡ Hybrid (Local Ollama → Cloud Fallback)'
+      : '☁️ Cloud AI (Always-On for Mobile)';
+
+  const captureLabel =
+    settings.capture_mode === 'auto_capture'
+      ? '🤖 Auto-Capture (Passive group classification)'
+      : '🛡️ Privacy Strict (Commands, @mentions & replies only)';
+
+  const piiLabel = settings.pii_redaction ? '🧹 ON (Auto-scrub phones, emails, IDs, secrets)' : '⚠️ OFF';
+
+  return (
+    `🔐 *Group Privacy & AI Controls*\n\n` +
+    `• *AI Routing:* ${aiLabel}\n` +
+    `• *Chat Visibility:* ${captureLabel}\n` +
+    `• *PII Redaction:* ${piiLabel}\n` +
+    `• *Auto-Expiry:* ${settings.retention_days} days\n\n` +
+    `_Admins can toggle settings below. Run \`/forget_mine\` to erase your own notes, or \`/forget\` for full group wipe._`
+  );
+}
+
+function buildPrivacyKeyboard(chatId, settings) {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: `${settings.llm_privacy_mode === 'cloud_only' ? '✅ ' : ''}☁️ Cloud AI`,
+          callback_data: `priv_ai:${chatId}:cloud_only`,
+        },
+        {
+          text: `${settings.llm_privacy_mode === 'cloud_fallback' ? '✅ ' : ''}⚡ Hybrid`,
+          callback_data: `priv_ai:${chatId}:cloud_fallback`,
+        },
+        {
+          text: `${settings.llm_privacy_mode === 'local_only' ? '✅ ' : ''}🔒 Local Only`,
+          callback_data: `priv_ai:${chatId}:local_only`,
+        },
+      ],
+      [
+        {
+          text: `${settings.capture_mode === 'privacy_strict' ? '✅ ' : ''}🛡️ Strict Commands`,
+          callback_data: `priv_cap:${chatId}:privacy_strict`,
+        },
+        {
+          text: `${settings.capture_mode === 'auto_capture' ? '✅ ' : ''}🤖 Auto-Capture`,
+          callback_data: `priv_cap:${chatId}:auto_capture`,
+        },
+      ],
+      [
+        {
+          text: settings.pii_redaction ? '🧹 PII Redaction: ON (Tap to Disable)' : '⚠️ PII Redaction: OFF (Tap to Enable)',
+          callback_data: `priv_pii:${chatId}:${settings.pii_redaction ? 'off' : 'on'}`,
+        },
+      ],
+    ],
+  };
+}
+
+// Command: /ask & /cag (Tap to open ForceReply question box, or pass question directly)
+async function handleCagOrAskCommand(ctx) {
   const chatId = String(ctx.chat.id);
   const userId = ctx.from?.id ? String(ctx.from.id) : null;
   const rawArg = (ctx.match || '').trim();
   const arg = rawArg.toLowerCase();
 
-  // If the user passed a question (e.g. "/cag what is fluke?"), answer it via CAG directly
+  // If the user passed a question (e.g. "/cag what is fluke?" or "/ask ..."), answer directly
   if (rawArg && arg !== 'refresh' && arg !== 'warm' && arg !== 'status') {
     return handleQuestion(bot, ctx, rawArg, chatId);
   }
 
+  const settings = await getGroupSettings(chatId);
+
   if (arg === 'refresh' || arg === 'warm') {
-    await ctx.reply('🔄 Rebuilding & warming Telegram CAG cache...', {
+    await ctx.reply('🔄 Rebuilding Telegram CAG cache...', {
       reply_to_message_id: ctx.message?.message_id,
     });
-    await loadAndWarmChatCag(chatId, { warmModel: true });
+    await loadAndWarmChatCag(chatId, { warmModel: settings.llm_privacy_mode !== 'cloud_only' });
   }
 
   const stats = getCagStats(chatId);
   const askPrompt = arg === 'status'
-    ? `_Ask with \`/cag <question>\`, or tap \`/cag\` and reply with your question._`
-    : `💬 *Reply with your question now* (this next message goes straight to CAG):`;
+    ? `_Ask with \`/ask <question>\`, \`/cag <question>\`, or tap either command and reply._`
+    : `💬 *Reply with your question now* (works seamlessly with Telegram Privacy Mode ON):`;
 
   const msgText =
-    `⚡ *Telegram CAG (${stats.mode})*\n` +
+    `⚡ *Telegram CAG (${stats.mode} | ${settings.llm_privacy_mode})*\n` +
     `• Cached: *${stats.noteCount}* note(s), *${stats.deadlineCount}* deadline(s) (${stats.totalChars.toLocaleString()} / ${stats.maxChars.toLocaleString()} chars)\n` +
-    `• KV Cache: *${stats.kvWarmed ? `Warm (${stats.warmMs}ms)` : 'Ready on 1st question'}* | Hits: *${stats.metrics.hits}*\n\n` +
+    `• Hits: *${stats.metrics.hits}*${settings.llm_privacy_mode !== 'cloud_only' ? ` | KV: *${stats.kvWarmed ? `Warm (${stats.warmMs}ms)` : 'On-demand'}*` : ''}\n\n` +
     askPrompt;
 
   const replyOpts = {
@@ -196,7 +314,7 @@ bot.command('cag', async (ctx) => {
           reply_markup: {
             force_reply: true,
             selective: true,
-            input_field_placeholder: 'Ask any question from your notes...',
+            input_field_placeholder: 'Ask any question from your class notes...',
           },
         }
       : {}),
@@ -204,37 +322,297 @@ bot.command('cag', async (ctx) => {
 
   const sent = await safeReplyMarkdown(ctx, msgText, replyOpts);
   if (arg !== 'status') {
-    markPendingCagPrompt(chatId, userId, sent?.message_id);
+    markPendingActionPrompt(chatId, userId, sent?.message_id, 'cag');
   }
+}
+
+bot.command('cag', handleCagOrAskCommand);
+bot.command('ask', handleCagOrAskCommand);
+
+// Command: /save — Privacy-Mode-safe note/PDF capture
+bot.command('save', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  const userId = ctx.from?.id ? String(ctx.from.id) : null;
+  const msg = ctx.message;
+  const rawArg = (ctx.match || '').trim();
+
+  // Case 1: Replied "/save" to an existing message or PDF/spreadsheet
+  if (msg.reply_to_message) {
+    const targetMsg = msg.reply_to_message;
+    const targetText = targetMsg.text || targetMsg.caption || rawArg || '';
+    try { await ctx.react('📝'); } catch (_) {}
+    return handleNote(bot, ctx, targetText, chatId, targetMsg);
+  }
+
+  // Case 2: Attached document/file directly with "/save" caption, or inline text "/save ..."
+  if (msg.document || rawArg.length >= 15) {
+    try { await ctx.react('📝'); } catch (_) {}
+    return handleNote(bot, ctx, rawArg || msg.caption || '', chatId, msg);
+  }
+
+  // Case 3: User tapped /save — open ForceReply box
+  const sent = await safeReplyMarkdown(
+    ctx,
+    '📄 *Reply to this message with your note text or PDF/spreadsheet* to save & PII-scrub it for this group.',
+    {
+      reply_to_message_id: msg?.message_id,
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: 'Paste note text or attach PDF/spreadsheet...',
+      },
+    }
+  );
+  markPendingActionPrompt(chatId, userId, sent?.message_id, 'save');
 });
 
-// Command: /cag_refresh (One-tap cache rebuild & KV warm-up)
+// Command: /deadline — Privacy-Mode-safe deadline creation
+bot.command('deadline', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  const userId = ctx.from?.id ? String(ctx.from.id) : null;
+  const msg = ctx.message;
+  const rawArg = (ctx.match || '').trim();
+
+  if (msg.reply_to_message) {
+    const targetText = msg.reply_to_message.text || msg.reply_to_message.caption || rawArg || '';
+    if (targetText.trim().length > 3) {
+      try { await ctx.react('⏰'); } catch (_) {}
+      return handleDeadline(bot, ctx, targetText, chatId);
+    }
+  }
+
+  if (rawArg.length >= 4) {
+    try { await ctx.react('⏰'); } catch (_) {}
+    return handleDeadline(bot, ctx, rawArg, chatId);
+  }
+
+  const sent = await safeReplyMarkdown(
+    ctx,
+    '⏰ *Reply to this message with the deadline announcement* (e.g., `"OS Assignment 1 due 5 Dec 11:59 PM"`).',
+    {
+      reply_to_message_id: msg?.message_id,
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: 'e.g. OS Assignment due 5 Dec 5pm',
+      },
+    }
+  );
+  markPendingActionPrompt(chatId, userId, sent?.message_id, 'deadline');
+});
+
+// Command: /privacy — Admin privacy & capture controls
+bot.command('privacy', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  const settings = await getGroupSettings(chatId, { bypassCache: true });
+  const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+
+  await safeReplyMarkdown(ctx, formatPrivacySummary(settings), {
+    reply_to_message_id: ctx.message?.message_id,
+    ...(isAdmin ? { reply_markup: buildPrivacyKeyboard(chatId, settings) } : {}),
+  });
+});
+
+// Command: /cag_refresh (One-tap cache rebuild & optional KV warm-up)
 bot.command('cag_refresh', async (ctx) => {
   const chatId = String(ctx.chat.id);
-  await ctx.reply('🔄 Rebuilding & warming Telegram CAG cache...', {
+  const settings = await getGroupSettings(chatId);
+  await ctx.reply('🔄 Rebuilding Telegram CAG cache...', {
     reply_to_message_id: ctx.message?.message_id,
   });
-  await loadAndWarmChatCag(chatId, { warmModel: true });
+  await loadAndWarmChatCag(chatId, { warmModel: settings.llm_privacy_mode !== 'cloud_only' });
   const stats = getCagStats(chatId);
   await safeReplyMarkdown(
     ctx,
-    `✅ *CAG Refreshed* (${stats.mode}): *${stats.noteCount}* notes, *${stats.deadlineCount}* deadlines, *${stats.totalChars.toLocaleString()}* chars${stats.kvWarmed ? ` (KV warmed in ${stats.warmMs}ms)` : ''}.`,
+    `✅ *CAG Refreshed* (${stats.mode} | ${settings.llm_privacy_mode}): *${stats.noteCount}* notes, *${stats.deadlineCount}* deadlines, *${stats.totalChars.toLocaleString()}* chars${stats.kvWarmed ? ` (KV warmed in ${stats.warmMs}ms)` : ''}.`,
     { reply_to_message_id: ctx.message?.message_id }
   );
 });
 
-// Command: /dashboard (Telegram Mini App)
-bot.command('dashboard', async (ctx) => {
-  const dashboardUrl = process.env.NEXT_PUBLIC_DASHBOARD_URL || process.env.WEBAPP_URL || "https://classcopilot.vercel.app";
+// Command: /forget_mine — Per-member self-erasure (no admin needed)
+bot.command('forget_mine', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  const userId = ctx.from?.id;
+  if (!userId) return;
+
+  const uploaderHash = hashUploaderId(chatId, userId);
+  const { data, error } = await supabase
+    .from('notes')
+    .delete()
+    .eq('chat_id', chatId)
+    .eq('uploader_hash', uploaderHash)
+    .select('id');
+
+  if (error) {
+    if (/uploader_hash/i.test(error.message || '')) {
+      return ctx.reply(
+        '⚠️ Per-user note deletion requires running the latest SQL migration (`uploader_hash`). Ask a group admin to use `/forget` if immediate erasure is needed.',
+        { parse_mode: 'Markdown', reply_to_message_id: ctx.message?.message_id }
+      );
+    }
+    console.error('[forget_mine] Delete error:', error);
+    return ctx.reply('❌ Could not delete your notes right now. Please try again.', {
+      reply_to_message_id: ctx.message?.message_id,
+    });
+  }
+
+  const deletedCount = data?.length || 0;
+  if (deletedCount > 0) {
+    invalidateChatCag(chatId);
+  }
+
+  return safeReplyMarkdown(
+    ctx,
+    deletedCount > 0
+      ? `✅ Permanently deleted *${deletedCount}* note(s) that you uploaded in this group.`
+      : 'You have no saved notes attributed to your account in this group.',
+    { reply_to_message_id: ctx.message?.message_id }
+  );
+});
+
+// Command: /forget — Full Group Right-to-Erasure (Admin only)
+bot.command('forget', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+
+  if (!isAdmin) {
+    return ctx.reply(
+      "⚠️ Only group admins can wipe all group data.\n\nTo delete notes you personally uploaded, run /forget_mine.",
+      { reply_to_message_id: ctx.message?.message_id }
+    );
+  }
+
   await ctx.reply(
-    "📊 *Class Copilot Hub:*\n\n" +
-    "Access all saved notes, deadlines, exam predictions, and the Socratic challenge arena below:",
+    "⚠️ *Are you sure?*\n\nThis will permanently delete *all notes, deadlines, past papers, and exam predictions* saved for this group from Class Copilot's database.\n\nThis cannot be undone.",
     {
       parse_mode: 'Markdown',
       reply_markup: {
         inline_keyboard: [[
-          { text: "🚀 Open WebApp Dashboard", web_app: { url: dashboardUrl } }
+          { text: "🗑️ Yes, delete everything", callback_data: `forget_confirm:${chatId}` },
+          { text: "❌ Cancel", callback_data: `forget_cancel` }
         ]]
+      }
+    }
+  );
+});
+
+// Inline keyboard callbacks (/forget + /privacy controls)
+bot.on('callback_query', async (ctx) => {
+  const data = ctx.callbackQuery?.data || '';
+
+  if (data === 'forget_cancel') {
+    await ctx.answerCallbackQuery({ text: 'Cancelled. No data was deleted.' });
+    await ctx.editMessageText('❌ Deletion cancelled.');
+    return;
+  }
+
+  if (data.startsWith('forget_confirm:')) {
+    const chatId = data.split(':')[1];
+    const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+    if (!isAdmin) {
+      await ctx.answerCallbackQuery({ text: 'Only admins can confirm deletion.', show_alert: true });
+      return;
+    }
+
+    await ctx.answerCallbackQuery({ text: 'Deleting...' });
+    await ctx.editMessageText('🗑️ Deleting all notes, deadlines, past papers, and predictions for this group...');
+
+    const [notesRes, dlRes, pyqRes, predRes] = await Promise.all([
+      supabase.from('notes').delete().eq('chat_id', chatId),
+      supabase.from('deadlines').delete().eq('chat_id', chatId),
+      supabase.from('past_papers').delete().eq('chat_id', chatId),
+      supabase.from('predictions').delete().eq('chat_id', chatId),
+    ]);
+    invalidateChatCag(chatId, { rewarm: false });
+
+    const anyErr = notesRes.error || dlRes.error || pyqRes.error || predRes.error;
+    if (anyErr) {
+      console.error('[forget] Delete error:', anyErr);
+      await ctx.reply('❌ Something went wrong during deletion. Please try again.');
+    } else {
+      console.log(`[forget] Deleted all group data for chat ${chatId}`);
+      await ctx.reply(
+        "✅ *Done.* All notes, deadlines, past papers, and predictions for this group have been permanently deleted.",
+        { parse_mode: 'Markdown' }
+      );
+    }
+    return;
+  }
+
+  if (data.startsWith('priv_ai:') || data.startsWith('priv_cap:') || data.startsWith('priv_pii:')) {
+    const [prefix, chatId, value] = data.split(':');
+    const isAdmin = await isGroupAdmin(ctx, chatId, ctx.from?.id);
+    if (!isAdmin) {
+      await ctx.answerCallbackQuery({ text: 'Only group admins can change privacy controls.', show_alert: true });
+      return;
+    }
+
+    const patch = {};
+    if (prefix === 'priv_ai') patch.llm_privacy_mode = value;
+    if (prefix === 'priv_cap') patch.capture_mode = value;
+    if (prefix === 'priv_pii') patch.pii_redaction = value === 'on';
+
+    const { settings } = await updateGroupSettings(chatId, patch, ctx.from?.id);
+    if (prefix === 'priv_ai' && value !== 'cloud_only') {
+      loadAndWarmChatCag(chatId, { warmModel: true }).catch(() => {});
+    }
+
+    await ctx.answerCallbackQuery({ text: 'Privacy settings updated ✅' });
+    await ctx.editMessageText(formatPrivacySummary(settings), {
+      parse_mode: 'Markdown',
+      reply_markup: buildPrivacyKeyboard(chatId, settings),
+    });
+    return;
+  }
+});
+
+// Consent notice when bot is added to a group
+bot.on('my_chat_member', async (ctx) => {
+  const update = ctx.myChatMember;
+  if (!update) return;
+  const newStatus = update.new_chat_member?.status;
+  const chatType = ctx.chat?.type;
+  if ((newStatus === 'member' || newStatus === 'administrator') && (chatType === 'group' || chatType === 'supergroup')) {
+    try {
+      const chatId = String(ctx.chat.id);
+      const settings = await getGroupSettings(chatId);
+      const modeText =
+        settings.llm_privacy_mode === 'local_only'
+          ? 'Strict Local AI (zero external cloud calls)'
+          : 'Cloud AI (always-on for mobile; admin can switch to Strict Local via `/privacy`)';
+
+      await ctx.reply(
+        "👋 *Class Copilot is now active in this group!*\n\n" +
+        "🔒 *Privacy-First Defaults:*\n" +
+        "• *Strict Commands Mode:* Casual group banter is ignored — I only respond to `/save`, `/ask`, `/cag`, `/deadline`, `@mentions`, and replies.\n" +
+        `• *AI Routing:* ${modeText}\n` +
+        "• *PII Scrubbing & Injection Shield:* Emails, phone numbers, IDs, and suspicious prompt injections are blocked/masked before storage.\n" +
+        "• *Control Your Data:* Any member can run `/forget_mine` to delete their own uploads, and admins can run `/forget` or `/privacy` anytime.\n\n" +
+        "Full policy: https://classcopilot.vercel.app/privacy",
+        { parse_mode: 'Markdown' }
+      );
+    } catch (e) {
+      console.warn('[consent] Could not send consent message:', e.message);
+    }
+  }
+});
+
+// Command: /dashboard (Telegram Mini App — group-safe deep link + standalone Demo link)
+bot.command('dashboard', async (ctx) => {
+  const chatId = String(ctx.chat.id);
+  const dashboardUrl = (process.env.NEXT_PUBLIC_DASHBOARD_URL || process.env.WEBAPP_URL || 'https://classcopilot.vercel.app').replace(/\/+$/, '');
+  const deepLinkUrl = `https://t.me/${ctxMeUsername}?start=dash_${encodeURIComponent(chatId)}`;
+
+  await ctx.reply(
+    "📊 *Class Copilot Hub (Group-Verified):*\n\n" +
+    "Dashboard access verifies your Telegram group membership via `initData` HMAC before loading notes, deadlines, or predictions.",
+    {
+      parse_mode: 'Markdown',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔐 Verify & Open Group Dashboard', url: deepLinkUrl }],
+          [{ text: '🧪 Open Interactive Demo (No DB)', url: `${dashboardUrl}/demo` }],
+        ]
       }
     }
   );
@@ -251,13 +629,31 @@ bot.on('message', async (ctx) => {
   const hasDoc = Boolean(msg.document || msg.photo);
   const userId = ctx.from?.id ? String(ctx.from.id) : null;
 
-  // Check if the user tapped /cag and is now sending their follow-up question
-  if (!hasDoc && text.trim().length > 0 && consumePendingCagPrompt(chatId, userId, msg.reply_to_message?.message_id)) {
-    console.log(`[Class Copilot] ${ctx.from?.first_name || 'User'}: QUESTION via /cag ForceReply`);
+  // 1. Check active ForceReply prompts (/cag, /ask, /save, /deadline)
+  const pendingAction = consumePendingActionPrompt(chatId, userId, msg.reply_to_message?.message_id);
+  if (pendingAction === 'cag' && !hasDoc && text.trim().length > 0) {
+    console.log(`[Class Copilot] ${ctx.from?.first_name || 'User'}: QUESTION via ForceReply`);
     return handleQuestion(bot, ctx, text, chatId);
   }
+  if (pendingAction === 'save') {
+    console.log(`[Class Copilot] ${ctx.from?.first_name || 'User'}: NOTE via /save ForceReply`);
+    try { await ctx.react('📝'); } catch (_) {}
+    return handleNote(bot, ctx, text, chatId, msg);
+  }
+  if (pendingAction === 'deadline' && text.trim().length > 3) {
+    console.log(`[Class Copilot] ${ctx.from?.first_name || 'User'}: DEADLINE via /deadline ForceReply`);
+    try { await ctx.react('⏰'); } catch (_) {}
+    return handleDeadline(bot, ctx, text, chatId);
+  }
 
-  // Check for in-text reply summarization
+  // 2. Enforce Privacy-Strict Capture Gate (ignore un-targeted group banter)
+  const settings = await getGroupSettings(chatId);
+  const isExplicitInvocation = Boolean(isMentioned || isReplyToBot || /^\/(save|ask|cag|deadline|predict|summarize)/i.test(text.trim()));
+  if (settings.capture_mode === 'privacy_strict' && !isExplicitInvocation) {
+    return;
+  }
+
+  // 3. Check for explicit reply summarization
   if (text.toLowerCase().includes('summarize') && msg.reply_to_message) {
     const target = msg.reply_to_message.text || msg.reply_to_message.caption || '';
     if (target.length > 20) {
@@ -269,21 +665,18 @@ bot.on('message', async (ctx) => {
     try { await ctx.react('⏳'); } catch (_) {}
   }
 
-  const { category, method } = await classifyMessage(text, msg);
+  const { category, method } = await classifyMessage(text, msg, { privacyMode: settings.llm_privacy_mode });
   console.log(`[Class Copilot] ${ctx.from?.first_name || 'User'}: ${category} via ${method}`);
 
   if (category === 'NOTE') {
     try { await ctx.react('📝'); } catch (_) {}
-    await handleNote(bot, ctx, text, chatId);
+    await handleNote(bot, ctx, text, chatId, msg);
   } else if (category === 'DEADLINE') {
     try { await ctx.react('⏰'); } catch (_) {}
     await handleDeadline(bot, ctx, text, chatId);
   } else if (category === 'PYQ') {
     await handlePyq(bot, ctx, text);
   } else if (category === 'QUESTION') {
-    // Answer ALL academic questions in the group — the whole point of Class Copilot
-    // is to respond to what students are asking about their class materials.
-    // For high-volume groups, rate limiting in questionHandler prevents spam.
     await handleQuestion(bot, ctx, text, chatId);
   }
 });
@@ -315,13 +708,19 @@ function isTransientNetworkError(err) {
 let commandsRegistered = false;
 
 const TELEGRAM_COMMANDS = [
-  { command: 'cag', description: 'Ask a question via CAG (tap to reply) or view cache status' },
-  { command: 'cag_refresh', description: 'Rebuild and re-warm Telegram CAG cache' },
+  { command: 'ask', description: 'Ask a question from saved notes (Privacy Mode compatible)' },
+  { command: 'cag', description: 'Ask via CAG or inspect cache stats' },
+  { command: 'save', description: 'Save a PDF, spreadsheet, or note (PII-scrubbed)' },
+  { command: 'deadline', description: 'Add a class deadline announcement' },
   { command: 'notes', description: 'List saved subjects and notes in this group' },
   { command: 'deadlines', description: 'Show upcoming class deadlines' },
   { command: 'predict', description: 'Predict important exam topics from PYQs' },
   { command: 'summarize', description: 'Reply to a message to summarize key points' },
-  { command: 'dashboard', description: 'Open Class Copilot web dashboard' },
+  { command: 'privacy', description: 'Configure Cloud/Local AI, capture & PII controls' },
+  { command: 'cag_refresh', description: 'Rebuild Telegram CAG cache' },
+  { command: 'forget_mine', description: 'Delete only the notes you uploaded' },
+  { command: 'forget', description: 'Delete all group data (admin only)' },
+  { command: 'dashboard', description: 'Open group-verified dashboard or interactive demo' },
 ];
 
 async function registerTelegramCommands() {
@@ -330,7 +729,7 @@ async function registerTelegramCommands() {
     await bot.api.setMyCommands(TELEGRAM_COMMANDS);
     await bot.api.setMyCommands(TELEGRAM_COMMANDS, { scope: { type: 'all_group_chats' } });
     commandsRegistered = true;
-    console.log('✅ [Telegram] Registered slash commands (/cag, /notes, /deadlines, /predict, /summarize, /dashboard)');
+    console.log('✅ [Telegram] Registered Privacy-Mode slash commands (/ask, /cag, /save, /deadline, /privacy, /forget_mine, /forget, /dashboard)');
   } catch (err) {
     console.warn('⚠️ [Telegram] Could not register slash commands:', err.message);
   }
@@ -339,8 +738,11 @@ async function registerTelegramCommands() {
 function triggerInitialCagWarmup() {
   if (cagWarmupStarted) return;
   cagWarmupStarted = true;
+  const { DEFAULT_LLM_PRIVACY_MODE } = require('./groupSettings');
   warmAllTelegramCaches().then((warmedCount) => {
-    if (!warmedCount) warmUpOllama();
+    if (!warmedCount && DEFAULT_LLM_PRIVACY_MODE !== 'cloud_only') {
+      warmUpOllama();
+    }
   });
 }
 

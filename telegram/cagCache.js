@@ -1,5 +1,7 @@
 const supabase = require('../supabaseClient');
 const { warmCagPrefix, ollamaCagNumCtx } = require('../llmRouter');
+const { sanitizeCorpusDelimiters } = require('./securityGuard');
+const { getGroupSettings } = require('./groupSettings');
 
 const CAG_MAX_CHARS = parseInt(process.env.CAG_MAX_CHARS || '73000', 10) || 73000;
 const CAG_MAX_CSV_ROWS_PER_SHEET = 120;
@@ -146,7 +148,7 @@ function buildStaticCorpus(deadlines = [], notes = []) {
   if (deadlines.length > 0) {
     const deadlineLines = deadlines.map((d) => {
       const dueStr = d.due_date ? `, due ${formatStaticDate(d.due_date)}` : '';
-      const body = (d.original_text || d.description || '').trim().substring(0, 1000);
+      const body = sanitizeCorpusDelimiters((d.original_text || d.description || '').trim().substring(0, 1000));
       return `- Announcement (Source: Group Deadline, shared ${formatStaticDate(d.created_at)}${dueStr}):\n  "${body}"`;
     });
     sections.push('Stored Group Deadlines/Announcements:\n' + deadlineLines.join('\n\n'));
@@ -154,7 +156,7 @@ function buildStaticCorpus(deadlines = [], notes = []) {
 
   if (notes.length > 0) {
     const noteChunks = notes.map((n) => {
-      let normalized = (n.content || '').replace(/\\n/g, '\n').trim();
+      let normalized = sanitizeCorpusDelimiters((n.content || '').replace(/\\n/g, '\n').trim());
       if (normalized.includes('[Spreadsheet:') || /^---\s*Sheet/im.test(normalized)) {
         normalized = formatCsvForCag(normalized);
       }
@@ -184,26 +186,40 @@ async function loadAndWarmChatCag(chatId, { warmModel = true } = {}) {
 
   const loaderPromise = (async () => {
     const t0 = Date.now();
-    const [{ data: deadlinesRaw, error: dlErr }, { data: notesRaw, error: notesErr }] = await Promise.all([
+    const fetchNotes = async () => {
+      let res = await supabase
+        .from('notes')
+        .select('id, subject, content, created_at, expires_at')
+        .eq('chat_id', chatId)
+        .order('id', { ascending: true });
+      if (res.error && /expires_at/i.test(res.error.message || '')) {
+        res = await supabase
+          .from('notes')
+          .select('id, subject, content, created_at')
+          .eq('chat_id', chatId)
+          .order('id', { ascending: true });
+      }
+      return res;
+    };
+
+    const [{ data: deadlinesRaw, error: dlErr }, { data: notesRaw, error: notesErr }, groupSettings] = await Promise.all([
       supabase
         .from('deadlines')
         .select('id, description, due_date, original_text, created_at')
         .eq('chat_id', chatId)
         .order('id', { ascending: false })
         .limit(10),
-      supabase
-        .from('notes')
-        .select('id, subject, content, created_at')
-        .eq('chat_id', chatId)
-        .order('id', { ascending: true }),
+      fetchNotes(),
+      getGroupSettings(chatId),
     ]);
 
     if (dlErr) console.warn(`[cagCache] Deadlines fetch warning for ${chatId}:`, dlErr.message);
     if (notesErr) console.warn(`[cagCache] Notes fetch warning for ${chatId}:`, notesErr.message);
 
-    // Order deadlines deterministically ascending by id for stable prefix
+    // Order deadlines deterministically ascending by id for stable prefix; exclude expired notes
+    const nowMs = Date.now();
     const deadlines = (deadlinesRaw || []).slice().sort((a, b) => a.id - b.id);
-    const notes = notesRaw || [];
+    const notes = (notesRaw || []).filter((n) => !n.expires_at || new Date(n.expires_at).getTime() > nowMs);
 
     const built = buildStaticCorpus(deadlines, notes);
     const prev = chatCache.get(chatId);
@@ -218,7 +234,7 @@ async function loadAndWarmChatCag(chatId, { warmModel = true } = {}) {
       warmedAt: null,
     };
 
-    if (warmModel && !entry.overflowed && entry.totalChars > 0) {
+    if (warmModel && groupSettings.llm_privacy_mode !== 'cloud_only' && !entry.overflowed && entry.totalChars > 0) {
       const warmRes = await warmCagPrefix({
         systemPrompt: TELEGRAM_CAG_SYSTEM_PROMPT,
         cachedCorpus: entry.corpus,
