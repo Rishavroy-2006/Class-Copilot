@@ -8,7 +8,7 @@
   <title>ClassCopilot — AI Agent for Your Telegram Study Group</title>
   <meta name="description"
     content="The first AI agent that lives inside your Telegram group — capturing notes, tracking deadlines, and answering questions from your class material." />
-  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/telegram-copilot-logo.png" type="image/png" />
 
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -17,10 +17,10 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap"
     rel="stylesheet" />
 
-  <!-- Three.js for 3D Background Particles & Lighting -->
+  <!-- Three.js for 3D Background Particles, Lighting & Flying 3D Plane -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
-    integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu" crossorigin="anonymous"
-    defer></script>
+    integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu"
+    crossorigin="anonymous"></script>
 
   <style>
     /* =========================================
@@ -74,6 +74,22 @@
       opacity: 0.85;
     }
 
+    /* Live 3D Flying Telegram Plane Overlay Canvas */
+    main {
+      position: relative;
+    }
+
+    #tg-plane-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100vh;
+      min-height: 760px;
+      pointer-events: none;
+      z-index: 15;
+    }
+
     /* Ambient Nebulae & Light Rays */
     .ambient-glow-left {
       position: absolute;
@@ -104,14 +120,29 @@
     /* Curved Blue Light Arc SVG */
     .curved-light-ray {
       position: absolute;
-      top: 18%;
-      left: 36%;
-      width: 580px;
-      height: 480px;
+      top: 14%;
+      left: 16%;
+      width: 72%;
+      height: 540px;
       pointer-events: none;
       z-index: 2;
-      opacity: 0.75;
-      filter: drop-shadow(0 0 16px rgba(56, 189, 248, 0.6));
+      opacity: 0.7;
+      filter: drop-shadow(0 0 16px rgba(56, 189, 248, 0.55));
+    }
+
+    .route-dash-flow {
+      stroke-dasharray: 10 12;
+      animation: routeFlow 22s linear infinite;
+    }
+
+    @keyframes routeFlow {
+      from {
+        stroke-dashoffset: 440;
+      }
+
+      to {
+        stroke-dashoffset: 0;
+      }
     }
 
     /* ============ NAVBAR ============ */
@@ -143,14 +174,24 @@
     }
 
     .tg-logo-circle {
-      width: 40px;
-      height: 40px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
-      background: linear-gradient(135deg, #24A1DE 0%, #0088cc 100%);
+      overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 0 20px rgba(36, 161, 222, 0.45);
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.55);
+      border: 1.5px solid rgba(56, 189, 248, 0.45);
+      flex-shrink: 0;
+    }
+
+    .tg-logo-circle img,
+    .tg-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
     }
 
     .nav-links {
@@ -264,8 +305,17 @@
     }
 
     @keyframes pulse-dot {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.4; transform: scale(0.85); }
+
+      0%,
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      50% {
+        opacity: 0.4;
+        transform: scale(0.85);
+      }
     }
 
     /* Main Heading */
@@ -400,9 +450,12 @@
     }
 
     @keyframes float-plane {
-      0%, 100% {
+
+      0%,
+      100% {
         transform: translateY(0) rotate(0deg) scale(1);
       }
+
       50% {
         transform: translateY(-16px) rotate(4deg) scale(1.05);
       }
@@ -452,9 +505,17 @@
       border-radius: 50%;
     }
 
-    .dot-red { background: #ff5f56; }
-    .dot-yellow { background: #ffbd2e; }
-    .dot-green { background: #27c93f; }
+    .dot-red {
+      background: #ff5f56;
+    }
+
+    .dot-yellow {
+      background: #ffbd2e;
+    }
+
+    .dot-green {
+      background: #27c93f;
+    }
 
     /* TG Chat Sub-Header */
     .tg-chat-bar {
@@ -482,13 +543,14 @@
     }
 
     .tg-avatar {
-      width: 38px;
-      height: 38px;
+      width: 40px;
+      height: 40px;
       border-radius: 50%;
-      background: linear-gradient(135deg, #24A1DE 0%, #0088cc 100%);
+      overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
     }
 
     .tg-user-info {
@@ -913,18 +975,24 @@
         padding-top: 120px;
         text-align: center;
       }
+
       .hero-desc {
         margin: 0 auto 34px auto;
       }
-      .hero-btn-group, .feature-pills-row {
+
+      .hero-btn-group,
+      .feature-pills-row {
         justify-content: center;
       }
+
       .floating-plane-3d {
         display: none;
       }
+
       .curved-light-ray {
         display: none;
       }
+
       .tg-nav {
         padding: 0 1.5rem;
       }
@@ -940,19 +1008,24 @@
   <div class="ambient-glow-left" aria-hidden="true"></div>
   <div class="ambient-glow-right" aria-hidden="true"></div>
 
-  <!-- Curved Blue Light Ray Connecting Hero to Chat Window -->
-  <svg class="curved-light-ray" viewBox="0 0 600 500" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <path d="M 40 180 Q 240 120, 360 220 T 560 300" stroke="url(#lightGrad)" stroke-width="3" stroke-linecap="round" />
-    <path d="M 60 170 Q 230 80, 390 190 T 580 290" stroke="url(#lightGradSubtle)" stroke-width="1.5" stroke-dasharray="8 6" />
+  <!-- Curved Blue Light Route Guiding Across Hero -->
+  <svg class="curved-light-ray" viewBox="0 0 1000 500" fill="none" xmlns="http://www.w3.org/2000/svg"
+    aria-hidden="true">
+    <path d="M -40 390 C 180 350, 320 140, 560 190 C 740 230, 860 110, 1040 160" stroke="url(#lightGrad)"
+      stroke-width="2.5" stroke-linecap="round" />
+    <path class="route-dash-flow" d="M -40 375 C 190 330, 310 110, 565 170 C 745 215, 865 95, 1040 145"
+      stroke="url(#lightGradSubtle)" stroke-width="1.6" />
     <defs>
-      <linearGradient id="lightGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.9" />
-        <stop offset="50%" stop-color="#2563eb" stop-opacity="0.6" />
-        <stop offset="100%" stop-color="#0284c7" stop-opacity="0" />
+      <linearGradient id="lightGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.15" />
+        <stop offset="45%" stop-color="#38bdf8" stop-opacity="0.75" />
+        <stop offset="75%" stop-color="#2563eb" stop-opacity="0.55" />
+        <stop offset="100%" stop-color="#0284c7" stop-opacity="0.1" />
       </linearGradient>
-      <linearGradient id="lightGradSubtle" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.5" />
-        <stop offset="100%" stop-color="#3b82f6" stop-opacity="0" />
+      <linearGradient id="lightGradSubtle" x1="0%" y1="100%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.2" />
+        <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.7" />
+        <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.15" />
       </linearGradient>
     </defs>
   </svg>
@@ -961,10 +1034,7 @@
   <nav class="tg-nav">
     <a href="/telegram" class="nav-brand">
       <div class="tg-logo-circle">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-          <path d="M21.5 3.5L2.5 11.5L9.5 14.5L12 21.5L15 16.5L19.5 19.5L21.5 3.5Z" fill="white" />
-          <path d="M9.5 14.5L17.5 7.5L12 16.5" fill="#e0f2fe" opacity="0.6" />
-        </svg>
+        <img src="/telegram-copilot-logo.png" alt="ClassCopilot Telegram Logo" />
       </div>
       <span>Class<span style="color:#38bdf8;">Copilot</span></span>
     </a>
@@ -989,7 +1059,8 @@
 
       <a href="/whatsapp" class="btn-switch-platform" title="Switch to WhatsApp Copilot">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="#25D366">
-          <path d="M12 2C6.48 2 2 6.48 2 12c0 1.85.5 3.58 1.38 5.08L2 22l5.08-1.34A9.94 9.94 0 0 0 12 22c5.52 0 10-4.48 10-10S17.52 2 12 2z"/>
+          <path
+            d="M12 2C6.48 2 2 6.48 2 12c0 1.85.5 3.58 1.38 5.08L2 22l5.08-1.34A9.94 9.94 0 0 0 12 22c5.52 0 10-4.48 10-10S17.52 2 12 2z" />
         </svg>
         <span>WhatsApp</span>
       </a>
@@ -997,7 +1068,8 @@
       <!-- Direct Connect CTA -->
       <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-connect-tg">
         <span>Connect Telegram</span>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round">
           <line x1="22" y1="2" x2="11" y2="13"></line>
           <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
         </svg>
@@ -1007,30 +1079,12 @@
 
   <!-- ============ HERO SECTION ============ -->
   <main>
+    <!-- Live 3D Flying Telegram Paper Plane Canvas -->
+    <canvas id="tg-plane-canvas" aria-hidden="true"></canvas>
+
     <div class="hero-container">
       <!-- LEFT HERO COLUMN -->
       <div class="hero-left">
-        <!-- Floating 3D Isometric Telegram Paper Plane -->
-        <div class="floating-plane-3d" aria-hidden="true">
-          <svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <g filter="url(#glow)">
-              <polygon points="105,15 15,55 50,70 65,105 80,80 105,15" fill="url(#planeGrad)" />
-              <polygon points="50,70 90,35 65,105" fill="#38bdf8" opacity="0.8" />
-              <polygon points="50,70 90,35 78,82" fill="#0284c7" opacity="0.6" />
-            </g>
-            <defs>
-              <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-                <feGaussianBlur stdDeviation="8" result="blur" />
-                <feComposite in="SourceGraphic" in2="blur" operator="over" />
-              </filter>
-              <linearGradient id="planeGrad" x1="0" y1="0" x2="105" y2="105" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#38bdf8" />
-                <stop offset="0.5" stop-color="#0284c7" />
-                <stop offset="1" stop-color="#1d4ed8" />
-              </linearGradient>
-            </defs>
-          </svg>
-        </div>
 
         <div class="hero-badge">
           <div class="badge-dot"></div>
@@ -1050,7 +1104,8 @@
 
         <div class="hero-btn-group">
           <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-add-tg">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round">
               <line x1="22" y1="2" x2="11" y2="13"></line>
               <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
             </svg>
@@ -1059,7 +1114,8 @@
 
           <a href="#how-it-works" class="btn-learn-more">
             <span>Learn More</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
           </a>
@@ -1103,7 +1159,8 @@
           <div class="pill-card">
             <div class="pill-icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
+                <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z">
+                </path>
               </svg>
             </div>
             <span>Powered by AI</span>
@@ -1133,15 +1190,13 @@
             <div class="tg-chat-user">
               <div class="tg-back-btn">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <path d="M19 12H5M12 19l-7-7 7-7"/>
+                  <path d="M19 12H5M12 19l-7-7 7-7" />
                 </svg>
               </div>
 
               <div class="tg-avatar-wrap">
                 <div class="tg-avatar">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                    <path d="M21 3L3 11L10 14L12.5 21L15.5 16L20 19L21 3Z" fill="white" />
-                  </svg>
+                  <img src="/telegram-copilot-logo.png" alt="ClassCopilot Bot Logo" />
                 </div>
               </div>
 
@@ -1150,7 +1205,8 @@
                   <span>ClassCopilot</span>
                   <span class="verified-badge" title="Verified bot">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="#38bdf8">
-                      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15l-5-5 1.41-1.41L11 14.17l7.59-7.59L20 8l-9 9z"/>
+                      <path
+                        d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15l-5-5 1.41-1.41L11 14.17l7.59-7.59L20 8l-9 9z" />
                     </svg>
                   </span>
                 </div>
@@ -1159,10 +1215,11 @@
             </div>
 
             <div class="tg-header-icons">
-              <button id="btn-replay-chat" title="Replay demo" style="background:none; border:none; color:#38bdf8; cursor:pointer; font-size:0.75rem; display:flex; align-items:center; gap:4px; font-weight:600;">
+              <button id="btn-replay-chat" title="Replay demo"
+                style="background:none; border:none; color:#38bdf8; cursor:pointer; font-size:0.75rem; display:flex; align-items:center; gap:4px; font-weight:600;">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <path d="M1 4v6h6M23 20v-6h-6"/>
-                  <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/>
+                  <path d="M1 4v6h6M23 20v-6h-6" />
+                  <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15" />
                 </svg>
                 <span>Replay</span>
               </button>
@@ -1247,7 +1304,8 @@
               </div>
               <div class="msg-bot-bubble">
                 <div class="bot-bubble-author">ClassCopilot</div>
-                <div>✅ <strong>Note indexed!</strong> 14 pages extracted and embedded into Supabase vector database. Ready for search!</div>
+                <div>✅ <strong>Note indexed!</strong> 14 pages extracted and embedded into Supabase vector database.
+                  Ready for search!</div>
                 <div class="bot-source-footer">
                   <span>pgvector embedding complete</span>
                   <span>9:42 PM</span>
@@ -1275,7 +1333,8 @@
               </div>
               <div class="msg-bot-bubble">
                 <div class="bot-bubble-author">ClassCopilot</div>
-                <div>⏰ <strong>Deadline tracked!</strong> Scheduled automated reminder for <strong>Thursday at 6:00 PM</strong> (24 hours in advance).</div>
+                <div>⏰ <strong>Deadline tracked!</strong> Scheduled automated reminder for <strong>Thursday at 6:00
+                    PM</strong> (24 hours in advance).</div>
                 <div class="bot-source-footer">
                   <span>node-schedule cron active</span>
                   <span>9:43 PM</span>
@@ -1295,18 +1354,21 @@
               </svg>
             </div>
 
-            <input type="text" class="tg-input-field" placeholder="Type a message..." aria-label="Telegram message input" />
+            <input type="text" class="tg-input-field" placeholder="Type a message..."
+              aria-label="Telegram message input" />
 
             <div class="tg-icon-btn">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+                <path
+                  d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48">
+                </path>
               </svg>
             </div>
 
             <div class="tg-send-circle">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                <path d="M22 2L11 13" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                <polygon points="22 2 15 22 11 13 2 9 22 2" fill="white"/>
+                <path d="M22 2L11 13" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" fill="white" />
               </svg>
             </div>
           </div>
@@ -1320,7 +1382,8 @@
         <div class="section-badge">Supercharged for Telegram</div>
         <h2 class="section-title">Everything Your Class Needs, Handled.</h2>
         <p class="section-subtitle">
-          No extra websites to sign in to. Just add the Telegram bot to your group and watch your classmates collaborate with zero friction.
+          No extra websites to sign in to. Just add the Telegram bot to your group and watch your classmates collaborate
+          with zero friction.
         </p>
       </div>
 
@@ -1336,7 +1399,8 @@
           </div>
           <h3 class="feature-card-title">Autonomous Note Ingestion</h3>
           <p class="feature-card-desc">
-            Whenever anyone uploads PDFs, documents, or lecture slides into the Telegram group, ClassCopilot parses them and embeds them into Supabase pgvector automatically.
+            Whenever anyone uploads PDFs, documents, or lecture slides into the Telegram group, ClassCopilot parses them
+            and embeds them into Supabase pgvector automatically.
           </p>
         </div>
 
@@ -1349,19 +1413,23 @@
           </div>
           <h3 class="feature-card-title">Smart Deadline Reminders</h3>
           <p class="feature-card-desc">
-            "Assignment due next Monday at 5 PM" — the AI detects the date, saves it to your calendar, and schedules automated reminder pings 24 hours prior.
+            "Assignment due next Monday at 5 PM" — the AI detects the date, saves it to your calendar, and schedules
+            automated reminder pings 24 hours prior.
           </p>
         </div>
 
         <div class="feature-card">
           <div class="feature-icon-circle">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+              <polygon
+                points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2">
+              </polygon>
             </svg>
           </div>
           <h3 class="feature-card-title">PYQ Exam Predictor</h3>
           <p class="feature-card-desc">
-            Feed in previous years' question papers. Type <code>/predict</code> and Groq 120B synthesizes recurring high-probability questions and core topics for your next exam.
+            Feed in previous years' question papers. Type <code>/predict</code> and Groq 120B synthesizes recurring
+            high-probability questions and core topics for your next exam.
           </p>
         </div>
       </div>
@@ -1382,7 +1450,8 @@
           <div style="font-size: 2rem; font-weight: 800; color: #38bdf8; margin-bottom: 12px;">01</div>
           <h3 class="feature-card-title">Add Bot to Your Group</h3>
           <p class="feature-card-desc">
-            Search for your bot in Telegram or tap "Add to Telegram" to invite it directly into your college or subject chat.
+            Search for your bot in Telegram or tap "Add to Telegram" to invite it directly into your college or subject
+            chat.
           </p>
         </div>
 
@@ -1390,7 +1459,8 @@
           <div style="font-size: 2rem; font-weight: 800; color: #38bdf8; margin-bottom: 12px;">02</div>
           <h3 class="feature-card-title">Make Bot an Admin</h3>
           <p class="feature-card-desc">
-            Grant permission so the bot can read study messages, download PDFs, and broadcast reminders when due dates approach.
+            Grant permission so the bot can read study messages, download PDFs, and broadcast reminders when due dates
+            approach.
           </p>
         </div>
 
@@ -1398,7 +1468,8 @@
           <div style="font-size: 2rem; font-weight: 800; color: #38bdf8; margin-bottom: 12px;">03</div>
           <h3 class="feature-card-title">Ask Questions & Share</h3>
           <p class="feature-card-desc">
-            Upload any class notes or ask questions. ClassCopilot replies with accurate citations and answers within seconds!
+            Upload any class notes or ask questions. ClassCopilot replies with accurate citations and answers within
+            seconds!
           </p>
         </div>
       </div>
@@ -1406,7 +1477,8 @@
 
     <!-- ============ CTA / FOOTER ============ -->
     <section class="section-container" style="text-align: center; padding-bottom: 120px;">
-      <div style="background: linear-gradient(135deg, rgba(14, 165, 233, 0.15) 0%, rgba(37, 99, 235, 0.1) 100%); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 28px; padding: 60px 30px; max-width: 900px; margin: 0 auto;">
+      <div
+        style="background: linear-gradient(135deg, rgba(14, 165, 233, 0.15) 0%, rgba(37, 99, 235, 0.1) 100%); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 28px; padding: 60px 30px; max-width: 900px; margin: 0 auto;">
         <h2 style="font-size: 2.6rem; font-weight: 800; margin-bottom: 16px; font-family: var(--font-display);">
           Ready to Power Your Telegram Group?
         </h2>
@@ -1414,10 +1486,12 @@
           Join students everywhere studying smarter with automated notes, instant AI tutoring, and zero hassle.
         </p>
         <div style="display: flex; justify-content: center; gap: 16px; flex-wrap: wrap;">
-          <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-add-tg" style="font-size: 1.1rem; padding: 16px 36px;">
+          <a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn-add-tg"
+            style="font-size: 1.1rem; padding: 16px 36px;">
             <span>Add ClassCopilot to Telegram ✈️</span>
           </a>
-          <a href="/whatsapp" class="btn-learn-more" style="font-size: 1.1rem; padding: 16px 32px; border-color: rgba(37, 211, 102, 0.4); color: #25D366;">
+          <a href="/whatsapp" class="btn-learn-more"
+            style="font-size: 1.1rem; padding: 16px 32px; border-color: rgba(37, 211, 102, 0.4); color: #25D366;">
             <span>Check WhatsApp Copilot 💬</span>
           </a>
         </div>
@@ -1425,92 +1499,443 @@
     </section>
   </main>
 
-  <!-- ============ THREE.JS 3D CANVAS SCRIPT ============ -->
+  <!-- ============ THREE.JS 3D BACKGROUND & FLYING PLANE SCRIPT ============ -->
   <script>
-    (function initTelegramThreeBg() {
-      const canvas = document.getElementById('tg-canvas');
-      if (!canvas || typeof THREE === 'undefined') return;
-
-      const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      camera.position.z = 28;
-
-      // Particle Field in Telegram Cyan/Blue
-      const particleCount = 500;
-      const geometry = new THREE.BufferGeometry();
-      const positions = new Float32Array(particleCount * 3);
-      const colors = new Float32Array(particleCount * 3);
-
-      const color1 = new THREE.Color(0x38bdf8); // Sky blue
-      const color2 = new THREE.Color(0x0284c7); // Deep cyan
-      const color3 = new THREE.Color(0x2563eb); // Telegram royal blue
-
-      for (let i = 0; i < particleCount; i++) {
-        positions[i * 3] = (Math.random() - 0.5) * 75;
-        positions[i * 3 + 1] = (Math.random() - 0.5) * 75;
-        positions[i * 3 + 2] = (Math.random() - 0.5) * 75;
-
-        const c = [color1, color2, color3][Math.floor(Math.random() * 3)];
-        colors[i * 3] = c.r;
-        colors[i * 3 + 1] = c.g;
-        colors[i * 3 + 2] = c.b;
+    (function launchTelegram3D() {
+      if (typeof THREE === 'undefined') {
+        setTimeout(launchTelegram3D, 80);
+        return;
       }
 
-      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      // 1. Background Starfield & Torus (#tg-canvas)
+      (function initTelegramThreeBg() {
+        const canvas = document.getElementById('tg-canvas');
+        if (!canvas) return;
 
-      const material = new THREE.PointsMaterial({
-        size: 0.18,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.65,
-        blending: THREE.AdditiveBlending
-      });
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
 
-      const particleSystem = new THREE.Points(geometry, material);
-      scene.add(particleSystem);
-
-      // Glowing Cyan Ring
-      const torusGeo = new THREE.TorusGeometry(10, 0.25, 16, 100);
-      const torusMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.1
-      });
-      const torus = new THREE.Mesh(torusGeo, torusMat);
-      torus.position.set(-15, 6, -10);
-      scene.add(torus);
-
-      let mouseX = 0, mouseY = 0;
-      window.addEventListener('mousemove', (e) => {
-        mouseX = (e.clientX - window.innerWidth / 2) * 0.0008;
-        mouseY = (e.clientY - window.innerHeight / 2) * 0.0008;
-      });
-
-      window.addEventListener('resize', () => {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
         renderer.setSize(window.innerWidth, window.innerHeight);
-      });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        camera.position.z = 28;
 
-      function animate() {
-        requestAnimationFrame(animate);
-        particleSystem.rotation.y += 0.001;
-        particleSystem.rotation.x += 0.0005;
-        torus.rotation.x += 0.003;
-        torus.rotation.y += 0.004;
+        const particleCount = 500;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        const colors = new Float32Array(particleCount * 3);
 
-        camera.position.x += (mouseX * 15 - camera.position.x) * 0.05;
-        camera.position.y += (-mouseY * 15 - camera.position.y) * 0.05;
+        const color1 = new THREE.Color(0x38bdf8);
+        const color2 = new THREE.Color(0x0284c7);
+        const color3 = new THREE.Color(0x2563eb);
 
-        renderer.render(scene, camera);
-      }
-      animate();
+        for (let i = 0; i < particleCount; i++) {
+          positions[i * 3] = (Math.random() - 0.5) * 75;
+          positions[i * 3 + 1] = (Math.random() - 0.5) * 75;
+          positions[i * 3 + 2] = (Math.random() - 0.5) * 75;
+
+          const c = [color1, color2, color3][Math.floor(Math.random() * 3)];
+          colors[i * 3] = c.r;
+          colors[i * 3 + 1] = c.g;
+          colors[i * 3 + 2] = c.b;
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+        const material = new THREE.PointsMaterial({
+          size: 0.18,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending
+        });
+
+        const particleSystem = new THREE.Points(geometry, material);
+        scene.add(particleSystem);
+
+        const torusGeo = new THREE.TorusGeometry(10, 0.25, 16, 100);
+        const torusMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.1
+        });
+        const torus = new THREE.Mesh(torusGeo, torusMat);
+        torus.position.set(-15, 6, -10);
+        scene.add(torus);
+
+        let mouseX = 0, mouseY = 0;
+        window.addEventListener('mousemove', (e) => {
+          mouseX = (e.clientX - window.innerWidth / 2) * 0.0008;
+          mouseY = (e.clientY - window.innerHeight / 2) * 0.0008;
+        });
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        function animateBg() {
+          requestAnimationFrame(animateBg);
+          particleSystem.rotation.y += 0.001;
+          particleSystem.rotation.x += 0.0005;
+          torus.rotation.x += 0.003;
+          torus.rotation.y += 0.004;
+
+          camera.position.x += (mouseX * 15 - camera.position.x) * 0.05;
+          camera.position.y += (-mouseY * 15 - camera.position.y) * 0.05;
+
+          renderer.render(scene, camera);
+        }
+        animateBg();
+      })();
+
+      // 2. Live 3D Flying Telegram Paper Airplane Along Route (#tg-plane-canvas)
+      (function initFlyingPlane3D() {
+        const planeCanvas = document.getElementById('tg-plane-canvas');
+        if (!planeCanvas) return;
+
+        const width = planeCanvas.clientWidth || window.innerWidth;
+        const height = planeCanvas.clientHeight || window.innerHeight;
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 200);
+        camera.position.set(0, 0, 28);
+
+        const renderer = new THREE.WebGLRenderer({ canvas: planeCanvas, alpha: true, antialias: true });
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+        // Lights for true 3D shading on folded paper wings
+        scene.add(new THREE.AmbientLight(0x93c5fd, 0.9));
+        const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+        keyLight.position.set(12, 18, 22);
+        scene.add(keyLight);
+
+        const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.2);
+        rimLight.position.set(-16, -10, 12);
+        scene.add(rimLight);
+
+        // Build crisp folded 3D Telegram Paper Airplane (nose points along +Z)
+        function createPaperPlane3D() {
+          const group = new THREE.Group();
+
+          function makeTri(v0, v1, v2, colorHex, emissiveHex, opacity = 0.96) {
+            const geo = new THREE.BufferGeometry();
+            const verts = new Float32Array([...v0, ...v1, ...v2]);
+            geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+            geo.computeVertexNormals();
+            const mat = new THREE.MeshPhongMaterial({
+              color: colorHex,
+              emissive: emissiveHex,
+              emissiveIntensity: 0.45,
+              shininess: 110,
+              specular: 0xe0f2fe,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity
+            });
+            return new THREE.Mesh(geo, mat);
+          }
+
+          const nose = [0, 0.05, 2.35];
+          const leftTip = [-1.75, 0.28, -1.45];
+          const rightTip = [1.75, 0.28, -1.45];
+          const leftCrease = [-0.24, 0.12, -1.1];
+          const rightCrease = [0.24, 0.12, -1.1];
+          const keelTail = [0, -0.82, -0.95];
+
+          // Outer upper wings (bright sky-blue)
+          group.add(makeTri(nose, leftTip, leftCrease, 0x38bdf8, 0x0284c7));
+          group.add(makeTri(nose, rightCrease, rightTip, 0x60c8ff, 0x0ea5e9));
+
+          // Inner folded keel (deep Telegram royal blue for strong 3D depth)
+          group.add(makeTri(nose, leftCrease, keelTail, 0x0284c7, 0x1d4ed8));
+          group.add(makeTri(nose, keelTail, rightCrease, 0x1d4ed8, 0x0369a1));
+
+          // Glowing cyan edges around every facet
+          const edgePositions = new Float32Array([
+            ...nose, ...leftTip,
+            ...leftTip, ...leftCrease,
+            ...leftCrease, ...keelTail,
+            ...keelTail, ...rightCrease,
+            ...rightCrease, ...rightTip,
+            ...rightTip, ...nose,
+            ...nose, ...leftCrease,
+            ...nose, ...rightCrease,
+            ...nose, ...keelTail
+          ]);
+          const edgeGeo = new THREE.BufferGeometry();
+          edgeGeo.setAttribute('position', new THREE.BufferAttribute(edgePositions, 3));
+          const edgeMat = new THREE.LineBasicMaterial({
+            color: 0xbae6fd,
+            transparent: true,
+            opacity: 0.9
+          });
+          group.add(new THREE.LineSegments(edgeGeo, edgeMat));
+
+          // Thruster glow sprite at tail
+          const glowCanvas = document.createElement('canvas');
+          glowCanvas.width = 64;
+          glowCanvas.height = 64;
+          const gCtx = glowCanvas.getContext('2d');
+          const grad = gCtx.createRadialGradient(32, 32, 2, 32, 32, 32);
+          grad.addColorStop(0, 'rgba(224, 242, 254, 1)');
+          grad.addColorStop(0.35, 'rgba(56, 189, 248, 0.75)');
+          grad.addColorStop(1, 'rgba(2, 132, 199, 0)');
+          gCtx.fillStyle = grad;
+          gCtx.fillRect(0, 0, 64, 64);
+
+          const glowTex = new THREE.CanvasTexture(glowCanvas);
+          const thrusterMat = new THREE.SpriteMaterial({
+            map: glowTex,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            opacity: 0.85,
+            depthWrite: false
+          });
+          const thruster = new THREE.Sprite(thrusterMat);
+          thruster.position.set(0, -0.15, -1.15);
+          thruster.scale.set(2.2, 2.2, 1);
+          group.add(thruster);
+          group.userData.thruster = thruster;
+
+          // Local point light carried by the plane
+          const planeLight = new THREE.PointLight(0x38bdf8, 1.8, 18);
+          planeLight.position.set(0, 0.5, 0.5);
+          group.add(planeLight);
+
+          return group;
+        }
+
+        const planeRoot = new THREE.Group();
+        const planeModel = createPaperPlane3D();
+        planeRoot.add(planeModel);
+        scene.add(planeRoot);
+
+        // Continuous closed 3D flight route sweeping from one side of the landing page to the other
+        const flightCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-22, -6.5, -3),   // Enter lower-left sky
+          new THREE.Vector3(-10, -2.5, 4.5),  // Rise across left-center
+          new THREE.Vector3(-0.5, 2.8, 8.0),  // Swoop close through center gap
+          new THREE.Vector3(10.5, 5.4, 5.0),  // Glide past Telegram window
+          new THREE.Vector3(22, 7.2, -2.5),   // Bank around far right
+          new THREE.Vector3(11, 9.8, -7.5),   // Cruise high return arc (right-upper)
+          new THREE.Vector3(-7, 8.6, -6.5),   // Cruise high return arc (left-upper)
+          new THREE.Vector3(-23, 2.0, -4.5)   // Dive gracefully back into lower-left
+        ], true, 'catmullrom', 0.5);
+
+        // Visible glowing dotted sky route
+        const routeSampleCount = 180;
+        const routePts = flightCurve.getPoints(routeSampleCount);
+        const routeGeo = new THREE.BufferGeometry().setFromPoints(routePts);
+        const routeColors = new Float32Array((routeSampleCount + 1) * 3);
+        routeGeo.setAttribute('color', new THREE.BufferAttribute(routeColors, 3));
+        const routePointsMat = new THREE.PointsMaterial({
+          size: 0.16,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const routeMarkers = new THREE.Points(routeGeo, routePointsMat);
+        scene.add(routeMarkers);
+
+        // Live glowing contrail ribbon behind the flying plane
+        const trailLen = 65;
+        const trailPositions = new Float32Array(trailLen * 3);
+        const trailColors = new Float32Array(trailLen * 3);
+        const trailGeo = new THREE.BufferGeometry();
+        trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+        trailGeo.setAttribute('color', new THREE.BufferAttribute(trailColors, 3));
+        const trailMat = new THREE.LineBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending
+        });
+        const trailLine = new THREE.Line(trailGeo, trailMat);
+        trailLine.frustumCulled = false;
+        scene.add(trailLine);
+
+        const trailHistory = [];
+        const initPt = flightCurve.getPointAt(0.08);
+        for (let i = 0; i < trailLen; i++) trailHistory.push(initPt.clone());
+
+        // Sparkling wake particles emitted behind the tail
+        const wakeCount = 70;
+        const wakePos = new Float32Array(wakeCount * 3);
+        const wakeCol = new Float32Array(wakeCount * 3);
+        const wakeVel = Array.from({ length: wakeCount }, () => new THREE.Vector3());
+        const wakeLife = new Float32Array(wakeCount);
+        for (let i = 0; i < wakeCount; i++) {
+          wakePos[i * 3] = initPt.x;
+          wakePos[i * 3 + 1] = initPt.y;
+          wakePos[i * 3 + 2] = initPt.z;
+          wakeLife[i] = Math.random();
+        }
+        const wakeGeo = new THREE.BufferGeometry();
+        wakeGeo.setAttribute('position', new THREE.BufferAttribute(wakePos, 3));
+        wakeGeo.setAttribute('color', new THREE.BufferAttribute(wakeCol, 3));
+        const wakeMat = new THREE.PointsMaterial({
+          size: 0.24,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const wakePoints = new THREE.Points(wakeGeo, wakeMat);
+        wakePoints.frustumCulled = false;
+        scene.add(wakePoints);
+
+        // Flight state
+        let t = 0.08;
+        let bankAngle = 0;
+        let barrelCurrent = 0;
+        let barrelTarget = 0;
+        let nextAutoRollAt = 9;
+        let wakeCursor = 0;
+
+        // Click anywhere in hero to trigger a live 3D barrel roll!
+        const heroEl = document.querySelector('.hero-container');
+        if (heroEl) {
+          heroEl.addEventListener('click', (e) => {
+            if (e.target.closest('a, button')) return;
+            barrelTarget += Math.PI * 2;
+          });
+        }
+
+        function updateCameraScale() {
+          const w = planeCanvas.clientWidth || window.innerWidth;
+          const h = planeCanvas.clientHeight || window.innerHeight;
+          camera.aspect = w / h;
+          camera.position.z = w < 1080 ? 36 : 28;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        }
+        updateCameraScale();
+        window.addEventListener('resize', updateCameraScale);
+
+        const clock = new THREE.Clock();
+        const tmpPos = new THREE.Vector3();
+        const tmpNext = new THREE.Vector3();
+        const tmpTan1 = new THREE.Vector3();
+        const tmpTan2 = new THREE.Vector3();
+        const tmpTail = new THREE.Vector3();
+
+        function animatePlane() {
+          requestAnimationFrame(animatePlane);
+          const dt = Math.min(clock.getDelta(), 0.05);
+          const elapsed = clock.elapsedTime;
+
+          // Advance plane smoothly along closed 3D sky route (~13.5s per full loop)
+          t = (t + dt * 0.074) % 1;
+
+          flightCurve.getPointAt(t, tmpPos);
+          flightCurve.getPointAt((t + 0.006) % 1, tmpNext);
+
+          planeRoot.position.copy(tmpPos);
+          planeRoot.lookAt(tmpNext);
+
+          // Compute turn curvature to bank wings realistically into curves
+          flightCurve.getTangentAt(t, tmpTan1);
+          flightCurve.getTangentAt((t + 0.015) % 1, tmpTan2);
+          const turnCrossY = tmpTan1.x * tmpTan2.z - tmpTan1.z * tmpTan2.x;
+          const desiredBank = THREE.MathUtils.clamp(turnCrossY * 18, -0.82, 0.82);
+          bankAngle += (desiredBank - bankAngle) * 0.08;
+
+          // Periodic celebratory 360° 3D barrel roll
+          if (elapsed > nextAutoRollAt) {
+            barrelTarget += Math.PI * 2;
+            nextAutoRollAt = elapsed + 13;
+          }
+          barrelCurrent += (barrelTarget - barrelCurrent) * 0.08;
+
+          // Apply 3D bank, barrel roll & gentle aerodynamic pitch flutter
+          planeModel.rotation.z = bankAngle + barrelCurrent;
+          planeModel.rotation.x = Math.sin(elapsed * 3.4) * 0.055;
+
+          // Scale slightly for strong 3D depth presence
+          const depthScale = 0.86 + Math.sin(elapsed * 1.4) * 0.04;
+          planeModel.scale.setScalar(depthScale);
+
+          // Pulse rear thruster
+          if (planeModel.userData.thruster) {
+            const pulse = 1.9 + Math.sin(elapsed * 14) * 0.35;
+            planeModel.userData.thruster.scale.set(pulse, pulse, 1);
+          }
+
+          // Compute world tail position for contrail & sparkles
+          planeRoot.updateMatrixWorld(true);
+          tmpTail.set(0, -0.1, -1.1).applyMatrix4(planeRoot.matrixWorld);
+          trailHistory.unshift(tmpTail.clone());
+          if (trailHistory.length > trailLen) trailHistory.pop();
+
+          const tPosArr = trailGeo.attributes.position.array;
+          const tColArr = trailGeo.attributes.color.array;
+          for (let i = 0; i < trailLen; i++) {
+            const pt = trailHistory[i] || tmpTail;
+            tPosArr[i * 3] = pt.x;
+            tPosArr[i * 3 + 1] = pt.y;
+            tPosArr[i * 3 + 2] = pt.z;
+
+            const fade = Math.pow(1 - i / (trailLen - 1), 1.8);
+            tColArr[i * 3] = 0.35 * fade;
+            tColArr[i * 3 + 1] = 0.85 * fade;
+            tColArr[i * 3 + 2] = 1.0 * fade;
+          }
+          trailGeo.attributes.position.needsUpdate = true;
+          trailGeo.attributes.color.needsUpdate = true;
+
+          // Emit & update sparkling jet wake particles
+          for (let s = 0; s < 2; s++) {
+            const idx = wakeCursor % wakeCount;
+            wakeCursor++;
+            wakePos[idx * 3] = tmpTail.x + (Math.random() - 0.5) * 0.25;
+            wakePos[idx * 3 + 1] = tmpTail.y + (Math.random() - 0.5) * 0.25;
+            wakePos[idx * 3 + 2] = tmpTail.z + (Math.random() - 0.5) * 0.25;
+            wakeVel[idx].set(
+              (Math.random() - 0.5) * 0.035 - tmpTan1.x * 0.04,
+              (Math.random() - 0.5) * 0.035 - tmpTan1.y * 0.04,
+              (Math.random() - 0.5) * 0.035 - tmpTan1.z * 0.04
+            );
+            wakeLife[idx] = 1.0;
+          }
+          for (let i = 0; i < wakeCount; i++) {
+            wakeLife[i] = Math.max(0, wakeLife[i] - dt * 1.15);
+            wakePos[i * 3] += wakeVel[i].x;
+            wakePos[i * 3 + 1] += wakeVel[i].y;
+            wakePos[i * 3 + 2] += wakeVel[i].z;
+            const lf = wakeLife[i];
+            wakeCol[i * 3] = 0.45 * lf;
+            wakeCol[i * 3 + 1] = 0.85 * lf;
+            wakeCol[i * 3 + 2] = 1.0 * lf;
+          }
+          wakeGeo.attributes.position.needsUpdate = true;
+          wakeGeo.attributes.color.needsUpdate = true;
+
+          // Animate traveling glow pulse along the visible route dots
+          const rColArr = routeGeo.attributes.color.array;
+          for (let i = 0; i <= routeSampleCount; i++) {
+            const u = i / routeSampleCount;
+            let d = Math.abs(u - t);
+            if (d > 0.5) d = 1 - d;
+            const ahead = ((u - t + 1) % 1) < 0.16 ? 0.55 : 0.18;
+            const b = Math.max(ahead, Math.exp(-d * 24));
+            rColArr[i * 3] = 0.22 * b;
+            rColArr[i * 3 + 1] = 0.75 * b;
+            rColArr[i * 3 + 2] = 1.0 * b;
+          }
+          routeGeo.attributes.color.needsUpdate = true;
+
+          renderer.render(scene, camera);
+        }
+        animatePlane();
+      })();
     })();
   </script>
 
@@ -1601,4 +2026,5 @@
     })();
   </script>
 </body>
+
 </html>
