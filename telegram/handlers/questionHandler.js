@@ -92,28 +92,58 @@ async function handleQuestion(bot, ctx, text, chatId) {
           .order('id', { ascending: false })
           .limit(5);
 
-        let notes = [];
+        const byId = new Map();
         const qVec = await embedText(cleanText, 'query', { privacyMode });
         if (qVec) {
           const { data: matched } = await supabase.rpc('match_notes', {
             query_embedding: qVec,
             match_chat_id: chatId,
-            match_threshold: 0.3,
+            match_threshold: 0.25,
             match_count: 8,
           });
-          notes = matched || [];
+          for (const row of matched || []) {
+            byId.set(row.id, { ...row, _score: (row.similarity || 0.3) * 10 });
+          }
         }
+
+        // Always merge keyword/subject matches across group notes so mixed embedding
+        // models (e.g. Ollama + Gemini) never hide relevant subjects or documents
+        const keywords = cleanText
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 3 && !['the', 'and', 'for', 'with', 'about', 'tell', 'what', 'when', 'where', 'how', 'details', 'explain'].includes(w));
+
+        const { data: allGroupNotes } = await supabase
+          .from('notes')
+          .select('id, subject, content, created_at')
+          .eq('chat_id', chatId)
+          .order('created_at', { ascending: false })
+          .limit(30);
+
+        for (const row of allGroupNotes || []) {
+          const haySubject = (row.subject || '').toLowerCase();
+          const hayBody = (row.content || '').toLowerCase();
+          let kwScore = 0;
+          for (const kw of keywords) {
+            if (haySubject.includes(kw)) kwScore += 5;
+            if (hayBody.includes(kw)) kwScore += 2;
+          }
+          if (kwScore > 0 || byId.size === 0) {
+            const prev = byId.get(row.id);
+            byId.set(row.id, {
+              ...row,
+              _score: (prev?._score || 0) + kwScore,
+            });
+          }
+        }
+
+        let notes = Array.from(byId.values())
+          .sort((a, b) => (b._score || 0) - (a._score || 0))
+          .slice(0, 6);
+
         if (notes.length === 0 && privacyMode === 'cloud_fallback') {
           notes = await retrieveRelevantNotes(chatId, cleanText);
-        } else if (notes.length === 0) {
-          // Local keyword retrieval fallback (zero external calls in local_only/cloud_only)
-          const { data: recent } = await supabase
-            .from('notes')
-            .select('id, subject, content, created_at')
-            .eq('chat_id', chatId)
-            .order('created_at', { ascending: false })
-            .limit(8);
-          notes = recent || [];
         }
 
         if (deadlines && deadlines.length > 0) {

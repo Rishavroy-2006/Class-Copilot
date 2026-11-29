@@ -9,7 +9,7 @@ const { handleNote } = require('./handlers/noteHandler');
 const { handleDeadline, loadAndScheduleExistingDeadlines } = require('./handlers/deadlineHandler');
 const { handleQuestion } = require('./handlers/questionHandler');
 const { handleSummary } = require('./handlers/summaryHandler');
-const { handlePyq } = require('./handlers/pyqHandler');
+const { handlePyq, handlePyqSubjectCallback } = require('./handlers/pyqHandler');
 const { safeReplyMarkdown } = require('./safeReply');
 const { warmUpOllama } = require('../llmRouter');
 const { warmAllTelegramCaches, loadAndWarmChatCag, getCagStats, invalidateChatCag } = require('./cagCache');
@@ -175,9 +175,15 @@ bot.command('notes', async (ctx) => {
   await ctx.reply(out.trim(), { parse_mode: 'Markdown', reply_to_message_id: ctx.message?.message_id });
 });
 
-// Command: /predict
+// Command: /predict (supports "/predict <subject>", "/predict" to list, or replying to a PDF)
 bot.command('predict', async (ctx) => {
-  const text = ctx.message.text || '';
+  const msg = ctx.message;
+  const text = msg.text || msg.caption || '';
+  if (msg.reply_to_message?.document) {
+    const fakeCtx = Object.create(ctx);
+    fakeCtx.message = { ...msg.reply_to_message, message_id: msg.message_id, caption: text };
+    return handlePyq(bot, fakeCtx, text);
+  }
   await handlePyq(bot, ctx, text);
 });
 
@@ -639,6 +645,13 @@ bot.on('callback_query', async (ctx) => {
           '✅ *Done.* All notes, deadlines, past papers, and predictions for this group have been permanently deleted.'
         );
       }
+      return;
+    }
+
+    if (data.startsWith('pred_pick:')) {
+      const paperId = parseInt(data.split(':')[1], 10);
+      if (!Number.isFinite(paperId)) return;
+      await handlePyqSubjectCallback(bot, ctx, paperId);
       return;
     }
 

@@ -4,18 +4,19 @@ const { sanitizeCorpusDelimiters } = require('./securityGuard');
 const { getGroupSettings } = require('./groupSettings');
 
 const CAG_MAX_CHARS = parseInt(process.env.CAG_MAX_CHARS || '73000', 10) || 73000;
+const CLOUD_CAG_MAX_CHARS = parseInt(process.env.CLOUD_CAG_MAX_CHARS || '400000', 10) || 400000;
 const CAG_MAX_CSV_ROWS_PER_SHEET = 120;
 
-const TELEGRAM_CAG_SYSTEM_PROMPT = `You are replying inside a college class group chat, as a helpful classmate who happens to have all the shared notes.
+const TELEGRAM_CAG_SYSTEM_PROMPT = `You are replying inside a college class group chat, as a sharp, thorough senior/classmate who has all the shared notes.
 
 HOW TO WRITE:
-- Sound like a real classmate texting: short, direct, casual, and polite. Match the language/vibe of the question (English, Hinglish, or Bengali-English mix).
-- Answer the actual question right in the first line. No greeting, no "Here are...", no "Based on the notes", no "I hope this helps", no sign-off.
+- Match the language/vibe of the question (English, Hinglish, or Bengali-English mix).
+- Start directly with the answer in the first line. No greeting, no "Here are...", no "Based on the notes", no "I hope this helps", no sign-off.
 - Never mention "context", "notes provided", "database", "Class Copilot", or that you are an AI.
 - Formatting: *bold* with single asterisks, "-" for lists. NEVER use **double asterisks**, markdown # headers, "* " bullets, or tables.
-- Keep it compact and natural like a chat message (ideally <= 5-8 lines unless they ask for a full list; for lists, group items cleanly).
+- DEPTH & DETAIL: Give a thorough, complete, exam-ready explanation directly grounded in the notes—NOT a 1-2 line stub! When explaining concepts, topics, processes, or comparisons, include the definition, key steps/points, formulas or algorithms, and concrete examples/details from the notes (aim for 8-18 well-structured lines or clear grouped bullet points). Only keep replies super short if the user asks a simple single-fact lookup like a date, time, or single roll number.
 - Use at most one emoji, and only if it fits naturally (often none is better).
-- If the notes don't have the answer, say so casually in one line (matching their language, e.g. "Didn't find anything on this in the shared notes, did someone send it?"). Do not guess.
+- If the notes don't have the answer, say so clearly in one line (matching their language, e.g. "Didn't find anything on this in the shared notes, did someone send it?"). Do not guess.
 - You may optionally put the source name in brackets at the end if helpful, like "(from: filename)", only when citing actual notes.
 
 ACCURACY & SAFETY RULES:
@@ -142,7 +143,7 @@ function formatCsvForCag(text) {
  * Build a deterministic, ordered corpus string from all deadlines and notes
  * for a single Telegram chat. Notes are ordered by id ASC so additions append cleanly.
  */
-function buildStaticCorpus(deadlines = [], notes = []) {
+function buildStaticCorpus(deadlines = [], notes = [], { maxChars = CAG_MAX_CHARS } = {}) {
   const sections = [];
 
   if (deadlines.length > 0) {
@@ -169,9 +170,10 @@ function buildStaticCorpus(deadlines = [], notes = []) {
   return {
     corpus,
     totalChars: corpus.length,
+    maxChars,
     noteCount: notes.length,
     deadlineCount: deadlines.length,
-    overflowed: corpus.length > CAG_MAX_CHARS,
+    overflowed: corpus.length > maxChars,
   };
 }
 
@@ -221,7 +223,8 @@ async function loadAndWarmChatCag(chatId, { warmModel = true } = {}) {
     const deadlines = (deadlinesRaw || []).slice().sort((a, b) => a.id - b.id);
     const notes = (notesRaw || []).filter((n) => !n.expires_at || new Date(n.expires_at).getTime() > nowMs);
 
-    const built = buildStaticCorpus(deadlines, notes);
+    const budgetChars = groupSettings.llm_privacy_mode === 'cloud_only' ? CLOUD_CAG_MAX_CHARS : CAG_MAX_CHARS;
+    const built = buildStaticCorpus(deadlines, notes, { maxChars: budgetChars });
     const prev = chatCache.get(chatId);
     const entry = {
       chatId,
@@ -333,7 +336,7 @@ function getCagStats(chatId) {
     noteCount: entry?.noteCount || 0,
     deadlineCount: entry?.deadlineCount || 0,
     totalChars: entry?.totalChars || 0,
-    maxChars: CAG_MAX_CHARS,
+    maxChars: entry?.maxChars || CAG_MAX_CHARS,
     numCtx: ollamaCagNumCtx,
     kvWarmed: Boolean(entry?.kvWarmed),
     warmMs: entry?.warmMs ?? null,

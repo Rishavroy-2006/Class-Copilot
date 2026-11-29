@@ -311,9 +311,10 @@ async function fastExtractJson(prompt, options = {}) {
 
   if (groq) {
     try {
+      const groqPrompt = /json/i.test(prompt) ? prompt : `${prompt}\nReturn ONLY a valid JSON object.`;
       const completion = await groq.chat.completions.create({
         model: 'openai/gpt-oss-120b',
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'user', content: groqPrompt }],
         temperature: 0,
         response_format: { type: "json_object" }
       });
@@ -347,7 +348,7 @@ async function generateAnswer(prompt, contextLength = 0, systemPrompt = '', opti
     try {
       const text = await callOllama(prompt, {
         systemPrompt,
-        maxTokens: 900,
+        maxTokens: 1500,
         temperature: 0,
         topP: 1,
         timeoutMs: 90000,
@@ -388,7 +389,7 @@ async function generateAnswer(prompt, contextLength = 0, systemPrompt = '', opti
         model: 'openai/gpt-oss-120b',
         messages,
         temperature: 0.3,
-        max_tokens: 800,
+        max_tokens: 1500,
       });
       return completion.choices[0]?.message?.content;
     } catch (err) {
@@ -463,7 +464,7 @@ async function generateCagAnswer({
     try {
       const messages = buildCagMessages(systemPrompt, cachedCorpus, userTurn);
       const { content } = await callOllamaMessages(messages, {
-        maxTokens: 900,
+        maxTokens: 1500,
         temperature: 0,
         topP: 1,
         timeoutMs: 90000,
@@ -504,7 +505,7 @@ async function generateCagAnswer({
         model: 'openai/gpt-oss-120b',
         messages,
         temperature: 0.2,
-        max_tokens: 900,
+        max_tokens: 1500,
       });
       return completion.choices[0]?.message?.content;
     } catch (err) {
